@@ -43,6 +43,18 @@ All notable changes to datarecord are documented here. The format follows
   declares on a dimension of the network and the network lacks, such as a
   snapshot property another tool added. The store fills its column from
   `base`, where the store used to refuse the export as removing the property.
+- The PyPSA tool refuses a custom attribute, as it refuses a custom property,
+  that types of one dimension carry with different dtypes, naming each type's
+  dtype. A Generator's `tag` of bools beside a Load's of floats no longer
+  passes `to_datarecord` to fail at the write. A type whose custom column is
+  all NULL takes the dtype the other types give it, its rows NULL, so a Line's
+  bool `underground` beside a Link's NULL one is `bool`, not `float` or `str`.
+- `to_datarecord` says what to write instead where a custom column named like
+  a shape-made dimension names no label of it: a shape for each label, or
+  NULL. `PyPSACollection.to_datarecord` names how many snapshots a member
+  lacks and holds beside the first member's, and the first of each, where
+  members hold other snapshots, and says to relabel them to one reference
+  year.
 
 ## v0.1.0a2 (2026-11-24)
 
