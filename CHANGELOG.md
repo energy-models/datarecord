@@ -64,8 +64,8 @@ All notable changes to datarecord are documented here. The format follows
   a shape-made dimension names no label of it: a shape for each label, or
   NULL. `PyPSACollection.to_datarecord` names how many snapshots a member
   lacks and holds beside the first member's, and the first of each, where
-  members hold other snapshots, and says to relabel them to one reference
-  year.
+  members hold other snapshots, and says to pass `extend=["snapshot"]` or
+  give every member the same snapshots.
 
 ## v0.1.0a2 (2026-11-24)
 
