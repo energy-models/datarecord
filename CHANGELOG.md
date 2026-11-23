@@ -11,6 +11,17 @@ All notable changes to datarecord are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `PyPSACollection.to_datarecord(networks, con, extend=["snapshot"])` writes
+  a collection whose members hold their own snapshots, such as one network
+  per weather year. `snapshot` is over `(period, weather_year, timestep)`, or
+  `(weather_year, timestep)` without periods, and each series row holds its
+  member's label inside `snapshot`. The members still hold the same
+  investment periods, and the same value of a series attribute at no
+  snapshot, such as a static `p_max_pu`. Results over such a record are
+  written with the same `extend`, each member's at its own label.
+
 ### Changed
 
 - Breaking: the PyPSA tool writes each GlobalConstraint as a label of the
