@@ -1566,7 +1566,7 @@ For the rules of the PyPSA tool, see <a href="../../pypsa/reference/">the PyPSA 
 </tr>
 <tr>
 <td><code>requires</code></td>
-<td>returns what the tool needs from this record: dims, categories and attributes</td>
+<td>returns what the tool needs from this record: dimensions, categories and attributes</td>
 </tr>
 <tr>
 <td><code>verify</code></td>
@@ -1601,8 +1601,8 @@ It raises <code>ValueError</code> where <code>results_only</code> comes without 
 </thead>
 <tbody>
 <tr>
-<td><code>dims</code></td>
-<td>dims the tool needs and the schema does not declare</td>
+<td><code>dimensions</code></td>
+<td>dimensions the tool needs and the schema does not declare</td>
 </tr>
 <tr>
 <td><code>categories</code></td>
@@ -1613,16 +1613,16 @@ It raises <code>ValueError</code> where <code>results_only</code> comes without 
 <td><code>(category, attribute)</code> pairs with no value, named in the record's words</td>
 </tr>
 <tr>
-<td><code>unsupported_keys</code></td>
-<td><code>(key, dim)</code> pairs of a <code>partial</code> the framework cannot take</td>
+<td><code>unsupported_partial</code></td>
+<td>dimensions in <code>partial</code> the framework cannot take</td>
 </tr>
 <tr>
-<td><code>unsupported_dims</code></td>
-<td>dims the record declares that the framework's model has no place for</td>
+<td><code>unsupported_dimensions</code></td>
+<td>dimensions the record declares that the framework's model has no place for</td>
 </tr>
 <tr>
 <td><code>unsupported_values</code></td>
-<td><code>(category, attribute)</code> pairs stored as a curve, or varying along a dim the framework holds the attribute without</td>
+<td><code>(category, attribute)</code> pairs stored as a curve, or varying along a dimension the framework holds the attribute without</td>
 </tr>
 <tr>
 <td><code>names</code></td>
@@ -1640,7 +1640,7 @@ It raises <code>ValueError</code> where <code>results_only</code> comes without 
 <h3 id="the-tools-schema">The tool's schema<a class="headerlink" href="#the-tools-schema" title="Permanent link">&para;</a></h3>
 <p>A tool's <code>Schema</code> lists, per category, the tool attributes that are renamed or computed, each an <code>Attr</code> that lists its source attributes.
 An attribute with no entry keeps its name, so an empty <code>Schema</code> maps every name to itself.
-<code>Attr.resolve</code> <a href="../record/">settles</a> each source attribute before it renames or computes, so a computed attribute combines one row per point of each source.</p>
+<code>Attr.resolve</code> <a href="../record/">settles</a> each source attribute before it renames or computes, so a computed attribute combines one row per coordinate of each source.</p>
 <div class="admonition info">
 <p class="admonition-title">See also</p>
 <p><a href="../../howto/present-a-framework-object/">Present a framework object as a record</a> shows a tool author's <code>to_datarecord</code>.
