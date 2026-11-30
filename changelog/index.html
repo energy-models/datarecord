@@ -938,6 +938,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#fixed_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -989,7 +1000,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#fixed_1" class="md-nav__link">
+  <a href="#fixed_2" class="md-nav__link">
     <span class="md-ellipsis">
       
         Fixed
@@ -1072,6 +1083,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#fixed_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -1123,7 +1145,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#fixed_1" class="md-nav__link">
+  <a href="#fixed_2" class="md-nav__link">
     <span class="md-ellipsis">
       
         Fixed
@@ -1176,13 +1198,31 @@ SPDX-License-Identifier: CC-BY-4.0
 <h2 id="unreleased">[Unreleased]<a class="headerlink" href="#unreleased" title="Permanent link">&para;</a></h2>
 <h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
 <ul>
+<li>Breaking: the PyPSA tool writes each GlobalConstraint as a label of the
+  dimension <code>global_constraint</code>, no longer of <code>entity</code>, and <code>GlobalConstraint</code>
+  leaves <code>entity.ctype</code>'s categories. Its <code>bus</code>, <code>type</code>, <code>sense</code>,
+  <code>carrier_attribute</code> and <code>investment_period</code> are properties of
+  <code>global_constraint</code>, where <code>bus</code> refers to <code>bus</code> and <code>investment_period</code> to
+  <code>period</code>. <code>constant</code> and the result <code>mu</code> are attributes over
+  <code>global_constraint</code>, which is in <code>partial</code>. A selection that drops a bus
+  drops each global constraint at it, and a selection that drops a period
+  drops each global constraint whose <code>investment_period</code> names it. A network
+  whose global constraint differs by scenario or between collection members
+  in <code>bus</code>, <code>sense</code>, <code>carrier_attribute</code> or <code>investment_period</code> is refused, as
+  for any property. Export a network again to rewrite a record that the PyPSA
+  tool wrote before.</li>
+</ul>
+<h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
+<ul>
+<li>A GlobalConstraint keeps its <code>bus</code> on a round trip through
+  <code>PyPSA.to_datarecord</code> and <code>PyPSA.build</code>, where <code>build</code> returned <code>""</code> (#162).</li>
 <li>A commit under a parent fills each property column that an axis file the
   layer writes lacks with the parent's values, by label, NULL on a new label.
   Such a column used to read NULL. To set a property to NULL, a source writes
   its column with NULLs. A source's schema still declares every property of
   the parent.</li>
 </ul>
-<h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_1">Fixed<a class="headerlink" href="#fixed_1" title="Permanent link">&para;</a></h3>
 <ul>
 <li><code>PyPSA.to_datarecord(n, con, base=record)</code> declares each property <code>base</code>
   declares on a dimension of the network and the network lacks, such as a
@@ -1915,7 +1955,7 @@ SPDX-License-Identifier: CC-BY-4.0
   local staging directory of a write. A store written before has no layer
   manifests, so it is unreadable and is written again.</li>
 </ul>
-<h3 id="fixed_1">Fixed<a class="headerlink" href="#fixed_1" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_2">Fixed<a class="headerlink" href="#fixed_2" title="Permanent link">&para;</a></h3>
 <ul>
 <li>A workspace reaching a self-hosted S3 server with <code>AWS_ENDPOINT_URL</code> sets
   up DuckDB from the AWS SDK's default credential chain, as boto3 does. On

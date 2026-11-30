@@ -1139,6 +1139,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#global-constraints" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Global constraints
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#standard-types" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1672,6 +1683,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#global-constraints" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Global constraints
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#standard-types" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1986,6 +2008,10 @@ Their <code>schema</code> is empty, because the record's names are PyPSA's.</p>
 <td>a bus, a carrier, a SubNetwork as PyPSA numbers it</td>
 </tr>
 <tr>
+<td><code>global_constraint</code></td>
+<td>a GlobalConstraint</td>
+</tr>
+<tr>
 <td><code>line_type</code>, <code>transformer_type</code></td>
 <td>a standard type</td>
 </tr>
@@ -2032,6 +2058,10 @@ Their <code>schema</code> is empty, because the record's names are PyPSA's.</p>
 <td><code>carrier</code></td>
 </tr>
 <tr>
+<td><code>global_constraint</code></td>
+<td><code>bus</code>, <code>type</code>, <code>sense</code>, <code>carrier_attribute</code>, <code>investment_period</code></td>
+</tr>
+<tr>
 <td><code>line_type</code>, <code>transformer_type</code></td>
 <td>every registry input of the type</td>
 </tr>
@@ -2041,7 +2071,7 @@ Their <code>schema</code> is empty, because the record's names are PyPSA's.</p>
 </tr>
 </tbody>
 </table>
-<p><code>partial</code> is <code>{"entity", "bus", "port", "scenario", "connection"}</code>.
+<p><code>partial</code> is <code>{"entity", "bus", "global_constraint", "port", "scenario", "connection"}</code>.
 <code>to_datarecord</code> writes no axis of <code>ctype</code>, since a dimension with <code>one_of</code> lists its labels.
 Its <code>port</code> axis lists ports 0 and 1, which PyPSA's registry declares, and any further port a connection has, in ascending order.
 So you can add a component's connections at ports 0 and 1 without adding a port first.
@@ -2148,6 +2178,39 @@ A row with <code>entity</code> NULL applies to each member of the type <code>bui
 </table>
 <p><code>bus.x</code> is a bus's x position, and <code>x</code> a line's reactance.
 <code>bus.carrier</code> defaults to <code>AC</code>.</p>
+<h3 id="global-constraints">Global constraints<a class="headerlink" href="#global-constraints" title="Permanent link">&para;</a></h3>
+<p>A GlobalConstraint is a label of <code>global_constraint</code>:</p>
+<table>
+<thead>
+<tr>
+<th>PyPSA</th>
+<th>Record</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GlobalConstraint.bus</code></td>
+<td><code>global_constraint.bus</code>, which refers to <code>bus</code></td>
+</tr>
+<tr>
+<td><code>GlobalConstraint.investment_period</code></td>
+<td><code>global_constraint.investment_period</code>, which refers to <code>period</code></td>
+</tr>
+<tr>
+<td><code>GlobalConstraint.type</code>, <code>sense</code>, <code>carrier_attribute</code></td>
+<td>properties of <code>global_constraint</code></td>
+</tr>
+<tr>
+<td><code>GlobalConstraint.constant</code></td>
+<td>an attribute over <code>global_constraint</code></td>
+</tr>
+<tr>
+<td><code>GlobalConstraint.mu</code></td>
+<td>a result attribute over <code>global_constraint</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>to_datarecord</code> writes PyPSA's <code>""</code> bus as NULL, and <code>build</code> writes NULL back as <code>""</code>, which applies the constraint at every bus.</p>
 <h3 id="standard-types">Standard types<a class="headerlink" href="#standard-types" title="Permanent link">&para;</a></h3>
 <p>A line type is a label of <code>line_type</code>, and a transformer type a label of <code>transformer_type</code>.
 Every registry column of a type is a property of its dimension, so <code>transformer_type.s_nom</code> is apart from a transformer's attribute <code>s_nom</code>.
@@ -2354,11 +2417,12 @@ It also raises for an <code>idx</code> that names no label its type writes, and 
 <p><code>build</code> then drops each period left without snapshots, and each entity attached to a dropped bus.
 Over fewer periods than the record has, it drops each entity active in none, where <code>build_year &lt;= period &lt; build_year + lifetime</code>.
 An entity without a row of <code>build_year</code> or <code>lifetime</code> takes the declared default, else <code>0</code> or infinity.
-<code>build</code> also drops each <code>GlobalConstraint</code> whose <code>investment_period</code> names a dropped period, and keeps one with <code>investment_period</code> NULL.
+<code>build</code> drops each global constraint whose <code>bus</code> or <code>investment_period</code> names a dropped label, as <a href="../selecting/#what-goes-with-a-dropped-label"><code>select</code></a> drops any label whose property names a dropped one.
+It keeps a global constraint with that property NULL.
 A kept scenario that no <code>scenario_weight</code> row applies to takes its equal share of the record's scenarios before the renormalisation.
 <code>build</code> raises <code>ValueError</code> for a selection with no snapshot, and for kept scenarios whose weights sum to 0.
 It raises for an attribute whose rows name several labels of a dimension PyPSA holds it without, such as <code>marginal_cost</code> over <code>period</code>.
-Over fewer periods, it raises where <code>build_year</code>, <code>lifetime</code> or <code>investment_period</code> varies along a dimension the selection keeps.</p>
+Over fewer periods, it raises where <code>build_year</code> or <code>lifetime</code> varies along a dimension the selection keeps.</p>
 <h3 id="writing-results">Writing results<a class="headerlink" href="#writing-results" title="Permanent link">&para;</a></h3>
 <p><code>to_datarecord(n, con)</code> writes the whole network, its frames in PyPSA's order.
 It adds each carrier that <code>n.carriers</code> lacks, writes PyPSA's <code>""</code> carrier as NULL, and writes a value shared by every scenario with <code>scenario</code> NULL.
@@ -2401,7 +2465,7 @@ The network has no column for it, so the store fills it from <code>base</code> o
 </code></pre></div>
 <ul>
 <li>The layer has the results and the intermediate results they need, at their defaults too. It has no input, shape or standard type.</li>
-<li>A result of <code>base</code> that the solve does not write again is NULL, at the scenarios, buses, entities and connections the network has.</li>
+<li>A result of <code>base</code> that the solve does not write again is NULL, at the scenarios, buses, global constraints, entities and connections the network has.</li>
 <li>A series is written at the network's snapshots, and <code>base</code>'s values stand at the others.</li>
 <li>Over a multi-period <code>base</code>, a result such as <code>p_nom_opt</code> is written for the entities active in the network's periods.</li>
 <li>Over a selection, <a href="../selecting/#lift"><code>lift</code></a> puts each row back at the squeezed labels.</li>
@@ -2411,7 +2475,7 @@ The network has no column for it, so the store fills it from <code>base</code> o
 <p>With <code>results_only=True</code>, <code>to_datarecord</code> raises <code>ValueError</code> for:</p>
 <ul>
 <li>a missing <code>base</code>.</li>
-<li>a network with a snapshot, bus or entity that <code>base</code> lacks.</li>
+<li>a network with a snapshot, bus, global constraint or entity that <code>base</code> lacks.</li>
 <li>a deterministic network over a <code>base</code> with scenarios, rather than over the selection at one scenario.</li>
 <li>a result over no <code>scenario</code> from fewer scenarios than the record has.</li>
 <li>a multi-period network over a single-period <code>base</code>, or a single-period one over a multi-period <code>base</code> that squeezes no period.</li>
