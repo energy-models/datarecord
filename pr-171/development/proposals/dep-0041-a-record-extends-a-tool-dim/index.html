@@ -13,7 +13,7 @@
         <link rel="canonical" href="https://energy-models.github.io/datarecord/pr-171/development/proposals/dep-0041-a-record-extends-a-tool-dim/">
       
       
-        <link rel="prev" href="../dep-0035-a-record-holds-the-tables-it-reads/">
+        <link rel="prev" href="../dep-0040-a-commit-keeps-its-parents-properties/">
       
       
         <link rel="next" href="../../../changelog/">
@@ -27,7 +27,7 @@
     
     
       
-        <title>DEP 41: a record may extend a tool's dim with a coordinate, and address the dim by that coordinate alone - datarecord</title>
+        <title>DEP 41: a record may extend a tool's dimension with a field, and address the dimension by that field alone - datarecord</title>
       
     
     
@@ -82,7 +82,7 @@
     <div data-md-component="skip">
       
         
-        <a href="#dep-41-a-record-may-extend-a-tools-dim-with-a-coordinate-and-address-the-dim-by-that-coordinate-alone" class="md-skip">
+        <a href="#dep-41-a-record-may-extend-a-tools-dimension-with-a-field-and-address-the-dimension-by-that-field-alone" class="md-skip">
           Skip to content
         </a>
       
@@ -118,7 +118,7 @@
         <div class="md-header__topic" data-md-component="header-topic">
           <span class="md-ellipsis">
             
-              DEP 41: a record may extend a tool's dim with a coordinate, and address the dim by that coordinate alone
+              DEP 41: a record may extend a tool's dimension with a field, and address the dimension by that field alone
             
           </span>
         </div>
@@ -1009,6 +1009,10 @@
       
         
           
+        
+      
+        
+      
         
       
         
@@ -2001,6 +2005,62 @@
                 
   
   
+  
+  
+    <li class="md-nav__item">
+      <a href="../dep-0039-query-templates-avoid-rebinding-a-read/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DEP 39: query templates avoid rebinding a read
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dep-0040-a-commit-keeps-its-parents-properties/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DEP 40: a commit keeps its parent's properties
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
     
   
   
@@ -2020,7 +2080,7 @@
   <span class="md-ellipsis">
     
   
-    DEP 41: a record may extend a tool's dim with a coordinate, and address the dim by that coordinate alone
+    DEP 41: a record may extend a tool's dimension with a field, and address the dimension by that field alone
   
 
     
@@ -2038,7 +2098,7 @@
   <span class="md-ellipsis">
     
   
-    DEP 41: a record may extend a tool's dim with a coordinate, and address the dim by that coordinate alone
+    DEP 41: a record may extend a tool's dimension with a field, and address the dimension by that field alone
   
 
     
@@ -2109,10 +2169,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#addressing-a-multi-dim-by-one-coordinate" class="md-nav__link">
+  <a href="#addressing-a-multi-dimension-by-one-field" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Addressing a multi-dim by one coordinate
+        Addressing a multi-dimension by one field
       
     </span>
   </a>
@@ -2346,10 +2406,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#addressing-a-multi-dim-by-one-coordinate" class="md-nav__link">
+  <a href="#addressing-a-multi-dimension-by-one-field" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Addressing a multi-dim by one coordinate
+        Addressing a multi-dimension by one field
       
     </span>
   </a>
@@ -2486,7 +2546,7 @@ SPDX-FileCopyrightText: datarecord contributors
 SPDX-License-Identifier: CC-BY-4.0
 -->
 
-<h1 id="dep-41-a-record-may-extend-a-tools-dim-with-a-coordinate-and-address-the-dim-by-that-coordinate-alone">DEP 41: A record may extend a tool's dim with a coordinate, and address the dim by that coordinate alone<a class="headerlink" href="#dep-41-a-record-may-extend-a-tools-dim-with-a-coordinate-and-address-the-dim-by-that-coordinate-alone" title="Permanent link">&para;</a></h1>
+<h1 id="dep-41-a-record-may-extend-a-tools-dimension-with-a-field-and-address-the-dimension-by-that-field-alone">DEP 41: A record may extend a tool's dimension with a field, and address the dimension by that field alone<a class="headerlink" href="#dep-41-a-record-may-extend-a-tools-dimension-with-a-field-and-address-the-dimension-by-that-field-alone" title="Permanent link">&para;</a></h1>
 <table>
 <thead>
 <tr>
@@ -2497,7 +2557,7 @@ SPDX-License-Identifier: CC-BY-4.0
 <tbody>
 <tr>
 <td>Title</td>
-<td>A record may extend a tool's dim with a coordinate, and address the dim by that coordinate alone</td>
+<td>A record may extend a tool's dimension with a field, and address the dimension by that field alone</td>
 </tr>
 <tr>
 <td>Author</td>
@@ -2518,27 +2578,27 @@ SPDX-License-Identifier: CC-BY-4.0
 </tbody>
 </table>
 <h2 id="abstract">Abstract<a class="headerlink" href="#abstract" title="Permanent link">&para;</a></h2>
-<p>A record may declare a tool's dim as a multi-dim with a coordinate the tool does not know, such as <code>snapshot</code> over <code>(weather_year, timestep)</code>. A selection at one label squeezes the coordinate out. A tool builds from that selection and writes results back at the label. So one record holds independent runs whose time axes differ per label.</p>
-<p>An attribute row may address such a multi-dim by one coordinate alone, without the whole tuple. The row gives the label in the coordinate's own dim column and leaves the multi-dim's struct NULL. It then holds for every tuple at that label. So a static <code>p_max_pu</code> may differ by weather year without a series at every hour. In core, this changes one schema rule from <a href="../dep-0023-multi-dims/">DEP 23</a>.</p>
+<p>A record may declare a tool's dimension as a multi-dimension with a field the tool does not know, such as <code>snapshot</code> over <code>(weather_year, timestep)</code>. A selection at one label squeezes the field out. A tool builds from that selection and writes results back at the label. So one record holds independent runs whose time axes differ per label.</p>
+<p>An attribute row may address such a multi-dimension by one field alone, without the whole tuple. The row gives the label in the field's own dimension column and leaves the multi-dimension's struct NULL. It then holds for every tuple at that label. So a static <code>p_max_pu</code> may differ by weather year without a series at every hour. In core, this changes one schema rule from <a href="../dep-0023-multi-dims/">DEP 23</a>.</p>
 <h2 id="motivation">Motivation<a class="headerlink" href="#motivation" title="Permanent link">&para;</a></h2>
-<p>A run repeated over weather years or Monte Carlo draws solves one model per label. Today a record holds such runs as a dim of its own (<a href="../../../pypsa/reference/#a-collection">a collection</a>), which works only where the runs share every axis. The PyPSA tool refuses a collection whose members hold other snapshots: "The network of weather_year 'wy2013' holds other snapshots than that of weather_year 'wy2010'".</p>
+<p>A run repeated over weather years or Monte Carlo draws solves one model per label. Today a record holds such runs as a dimension of its own (<a href="../../../pypsa/reference/#a-collection">a collection</a>), which works only where the runs share every axis. The PyPSA tool refuses a collection whose members hold other snapshots: "The network of weather_year 'wy2013' holds other snapshots than that of weather_year 'wy2010'".</p>
 <p>PyPSA-Eur solves each weather year on its own, because PyPSA's <code>scenario</code> keeps capacities the same in every scenario. Each weather year also wants its own time aggregation. In <a href="https://github.com/manta-plan/manta/pull/315">Manta PR 315</a>, a time aggregation is the <code>snapshot.&lt;name&gt;</code> property, which maps each snapshot to the first snapshot of its segment. A property has one value per snapshot label, so two weather years segmented apart need one property name or one record each.</p>
 <p>Once <code>snapshot</code> holds the weather year, a series attribute's static value has no place for it. PyPSA-Eur's 34 nuclear generators in its HR+SI record hold a static <code>p_max_pu</code> set from each weather year, from 0.83 (wy2013) to 0.993 (wy2020). A static row has a NULL <code>snapshot</code>, so it holds for every weather year. PyPSA-Eur works around it with a constant series per weather year: 4,467,600 rows for 5 distinct values, 5.6% of the 79.4 M rows of <code>p_max_pu</code>.</p>
-<p>The need is not specific to PyPSA or to time. Each of these needs an axis that differs per label of a dim the framework does not know: typical days chosen per weather year, a grid that differs per expansion scenario, and regions that differ per study area.</p>
+<p>The need is not specific to PyPSA or to time. Each of these needs an axis that differs per label of a dimension the framework does not know: typical days chosen per weather year, a grid that differs per expansion scenario, and regions that differ per study area.</p>
 <h2 id="specification">Specification<a class="headerlink" href="#specification" title="Permanent link">&para;</a></h2>
 <h3 id="the-schema">The schema<a class="headerlink" href="#the-schema" title="Permanent link">&para;</a></h3>
-<p>A record may declare a dim that a tool declares flat, or as a multi-dim, as a multi-dim with one or more extra coordinates. Each extra coordinate draws on a dim of the record's own:</p>
+<p>A record may declare a dimension that a tool declares flat, or as a multi-dimension, as a multi-dimension with one or more extra fields. Each extra field draws on a dimension of the record's own:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">schema</span><span class="o">.</span><span class="n">dimensions</span><span class="p">[</span><span class="s2">"weather_year"</span><span class="p">]</span> <span class="o">=</span> <span class="n">Dimension</span><span class="p">(</span><span class="n">dtype</span><span class="o">=</span><span class="s2">"str"</span><span class="p">)</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="n">schema</span><span class="o">.</span><span class="n">dimensions</span><span class="p">[</span><span class="s2">"timestep"</span><span class="p">]</span> <span class="o">=</span> <span class="n">Dimension</span><span class="p">(</span><span class="n">dtype</span><span class="o">=</span><span class="s2">"datetime"</span><span class="p">)</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="n">schema</span><span class="o">.</span><span class="n">dimensions</span><span class="p">[</span><span class="s2">"snapshot"</span><span class="p">]</span> <span class="o">=</span> <span class="n">Dimension</span><span class="p">(</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">over</span><span class="o">=</span><span class="p">{</span><span class="s2">"weather_year"</span><span class="p">:</span> <span class="s2">"weather_year"</span><span class="p">,</span> <span class="s2">"timestep"</span><span class="p">:</span> <span class="s2">"timestep"</span><span class="p">}</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="p">)</span>
 </code></pre></div>
-<p>A coordinate is <strong>known</strong> to a tool where the tool's own schema declares it on that dim, as PyPSA declares <code>period</code> and <code>timestep</code> on <code>snapshot</code>. Any other coordinate is <strong>extra</strong>. A tool names, for each of its flat dims, the coordinate that holds that dim's labels once it becomes a multi-dim: <code>timestep</code> for PyPSA's <code>snapshot</code>.</p>
-<p>The dim of an extra coordinate is in <code>partial</code>, so that a layer at one label keeps the other labels' values. A tool refuses to write results over a record that declares the coordinate but leaves its dim out of <code>partial</code>.</p>
-<p>Changing <code>over</code> or <code>dtype</code> is incompatible (<a href="../../../reference/schema/#compatibility">compatibility</a>), so the record that first declares the dim declares its extra coordinates.</p>
-<h3 id="addressing-a-multi-dim-by-one-coordinate">Addressing a multi-dim by one coordinate<a class="headerlink" href="#addressing-a-multi-dim-by-one-coordinate" title="Permanent link">&para;</a></h3>
-<p>This is the change to core datarecord. An attribute's <code>dims</code> may list a multi-dim beside the dim one of its coordinates draws on, where the coordinate is named for that dim. The coordinate and the dim's column are then one coordinate. A row holds the label in the struct, or, with the struct NULL, in the column. A row with a NULL struct and a label in the column holds for every tuple at that label:</p>
+<p>A field is <strong>known</strong> to a tool where the tool's own schema declares it on that dimension, as PyPSA declares <code>period</code> and <code>timestep</code> on <code>snapshot</code>. Any other field is <strong>extra</strong>. A tool names, for each of its flat dimensions, the field that holds that dimension's labels once it becomes a multi-dimension: <code>timestep</code> for PyPSA's <code>snapshot</code>.</p>
+<p>The dimension of an extra field is in <code>partial</code>, so that a layer at one label keeps the other labels' values. A tool refuses to write results over a record that declares the field but leaves its dimension out of <code>partial</code>.</p>
+<p>Changing <code>over</code> or <code>dtype</code> is incompatible (<a href="../../../reference/schema/#compatibility">compatibility</a>), so the record that first declares the dimension declares its extra fields.</p>
+<h3 id="addressing-a-multi-dimension-by-one-field">Addressing a multi-dimension by one field<a class="headerlink" href="#addressing-a-multi-dimension-by-one-field" title="Permanent link">&para;</a></h3>
+<p>This is the change to core datarecord. An attribute's <code>dims</code> may list a multi-dimension beside the dimension one of its fields draws on, where the field is named for that dimension. The field and the dimension's column are then one field. A row holds the label in the struct, or, with the struct NULL, in the column. A row with a NULL struct and a label in the column holds for every tuple at that label:</p>
 <table>
 <thead>
 <tr>
@@ -2569,7 +2629,7 @@ SPDX-License-Identifier: CC-BY-4.0
 </tr>
 </tbody>
 </table>
-<p><a href="../dep-0023-multi-dims/">DEP 23</a> refused any attribute over a multi-dim and a dim named like one of its coordinates, because <code>bus=</code> would address both. This DEP narrows the refusal to a coordinate that draws on another dim than the one it is named for:</p>
+<p><a href="../dep-0023-multi-dims/">DEP 23</a> refused any attribute over a multi-dimension and a dimension named like one of its fields, because <code>bus=</code> would address both. This DEP narrows the refusal to a field that draws on another dimension than the one it is named for:</p>
 <table>
 <thead>
 <tr>
@@ -2582,30 +2642,30 @@ SPDX-License-Identifier: CC-BY-4.0
 <tr>
 <td><code>{entity: entity, bus: bus}</code></td>
 <td><code>{connection, bus}</code></td>
-<td>accepted: <code>bus</code> is one coordinate, in two places</td>
+<td>accepted: <code>bus</code> is one field, in two places</td>
 </tr>
 <tr>
 <td><code>{entity: entity, bus: node}</code></td>
 <td><code>{connection, bus}</code></td>
-<td>refused: <code>bus=</code> would address the dims <code>bus</code> and <code>node</code></td>
+<td>refused: <code>bus=</code> would address the dimensions <code>bus</code> and <code>node</code></td>
 </tr>
 <tr>
 <td><code>{entity: entity, port: bus}</code></td>
 <td><code>{connection, bus}</code></td>
-<td>accepted, as before: two coordinates on <code>bus</code></td>
+<td>accepted, as before: two fields on <code>bus</code></td>
 </tr>
 </tbody>
 </table>
 <p>DEP 23 refused the first row, so no existing record changes meaning. Core changes in three places:</p>
 <ol>
 <li><code>Schema</code> accepts the first row of the table and still refuses the second.</li>
-<li><code>Schema.check_multi_dim_columns</code> takes <code>own</code>, the dims the carrier holds as columns of their own. A column in <code>own</code> is not read as a coordinate carried flat.</li>
+<li><code>Schema.check_multi_dimension_columns</code> takes <code>own</code>, the dimensions the carrier holds as columns of their own. A column in <code>own</code> is not read as a field carried flat.</li>
 <li><code>write_layer</code> and <code>WorkingRecord.set</code> pass the attribute's <code>dims</code> as <code>own</code>, so a file or frame may carry <code>weather_year</code> beside the <code>snapshot</code> struct.</li>
 </ol>
-<p>Core keeps the rest as it is. The broadcast rule still has a struct NULL whole or a whole tuple, and <code>write_layer</code> still refuses a partial struct. <code>select(weather_year="wy2013")</code> resolves the address with no new code: it settles the <code>weather_year</code> column and drops the field from the struct, as it does for any squeezed dim and coordinate. The fold keys the row by its <code>weather_year</code> column, which is in <code>partial</code>, as it keys <code>p_nom</code>.</p>
-<p>Core resolves the address only through <code>select</code> today. The PyPSA tool reads a record only after a selection has squeezed the coordinate, so it needs nothing more. On an unselected record, <code>unpacked</code> gives two <code>weather_year</code> columns, and no rule in <code>settle</code> ties the column to the struct field. Core also does not check that a row holding the label in both places holds one label. <code>WorkingRecord.set(..., weather_year="wy2013")</code> writes the same label in both places. A frame passed to <code>set</code> with two different labels is not refused, and no selection keeps that row.</p>
+<p>Core keeps the rest as it is. The broadcast rule still has a struct NULL whole or a whole tuple, and <code>write_layer</code> still refuses a partial struct. <code>select(weather_year="wy2013")</code> resolves the address with no new code: it settles the <code>weather_year</code> column and drops the field from the struct, as it does for any squeezed dimension and field. The fold keys the row by its <code>weather_year</code> column, which is in <code>partial</code>, as it keys <code>p_nom</code>.</p>
+<p>Core resolves the address only through <code>select</code> today. The PyPSA tool reads a record only after a selection has squeezed the field, so it needs nothing more. On an unselected record, <code>unpacked</code> gives two <code>weather_year</code> columns, and no rule in <code>settle</code> ties the column to the struct field. Core also does not check that a row holding the label in both places holds one label. <code>WorkingRecord.set(..., weather_year="wy2013")</code> writes the same label in both places. A frame passed to <code>set</code> with two different labels is not refused, and no selection keeps that row.</p>
 <h3 id="a-selection">A selection<a class="headerlink" href="#a-selection" title="Permanent link">&para;</a></h3>
-<p><code>select</code> already squeezes a coordinate's dim and drops the coordinate from each multi-dim that draws on it. Nothing in <code>select</code> or <code>lift</code> changes.</p>
+<p><code>select</code> already squeezes a field's dimension and drops the field from each multi-dimension that draws on it. Nothing in <code>select</code> or <code>lift</code> changes.</p>
 <table>
 <thead>
 <tr>
@@ -2616,40 +2676,40 @@ SPDX-License-Identifier: CC-BY-4.0
 <tbody>
 <tr>
 <td><code>record</code></td>
-<td>multi-dim over <code>(weather_year, timestep)</code></td>
+<td>multi-dimension over <code>(weather_year, timestep)</code></td>
 </tr>
 <tr>
 <td><code>select(weather_year="wy2013")</code></td>
-<td>multi-dim over <code>(timestep)</code>, wy2013's tuples</td>
+<td>multi-dimension over <code>(timestep)</code>, wy2013's tuples</td>
 </tr>
 <tr>
 <td><code>select(weather_year=["wy2013"])</code></td>
-<td>multi-dim over <code>(weather_year, timestep)</code>, kept</td>
+<td>multi-dimension over <code>(weather_year, timestep)</code>, kept</td>
 </tr>
 </tbody>
 </table>
 <h3 id="a-tool">A tool<a class="headerlink" href="#a-tool" title="Permanent link">&para;</a></h3>
 <p>Every tool follows four rules:</p>
 <ol>
-<li><code>verify</code> reports each extra coordinate's dim in <code>unsupported_dims</code>, unless a selection squeezes it.</li>
-<li><code>build</code> reads a multi-dim left with only the coordinate a tool names for a flat dim as that flat dim. <code>snapshot</code> over <code>(timestep)</code> alone builds a single-period network.</li>
-<li><code>build</code> refuses a record that keeps an extra coordinate. A collection builds one model per label of it.</li>
-<li><code>to_datarecord(..., results_only=True, base=selection)</code> writes each row at the labels the selection squeezes. A row over the extended dim has the label inside the multi-dim's struct. A row over the coordinate's dim has it as a column. So a static result, such as <code>p_nom_opt</code>, lands at the squeezed label only.</li>
+<li><code>verify</code> reports each extra field's dimension in <code>unsupported_dimensions</code>, unless a selection squeezes it.</li>
+<li><code>build</code> reads a multi-dimension left with only the field a tool names for a flat dimension as that flat dimension. <code>snapshot</code> over <code>(timestep)</code> alone builds a single-period network.</li>
+<li><code>build</code> refuses a record that keeps an extra field. A collection builds one model per label of it.</li>
+<li><code>to_datarecord(..., results_only=True, base=selection)</code> writes each row at the labels the selection squeezes. A row over the extended dimension has the label inside the multi-dimension's struct. A row over the field's dimension has it as a column. So a static result, such as <code>p_nom_opt</code>, lands at the squeezed label only.</li>
 </ol>
-<p>Rule 4 already holds for <code>period</code> in the PyPSA tool; this DEP extends it to every squeezed coordinate.</p>
+<p>Rule 4 already holds for <code>period</code> in the PyPSA tool; this DEP extends it to every squeezed field.</p>
 <h3 id="a-collection">A collection<a class="headerlink" href="#a-collection" title="Permanent link">&para;</a></h3>
-<p>A collection over a dim of the record's own may hold members with different labels on an extended dim. <code>to_datarecord</code> of such a collection declares the dim extended by the collection's dim, and writes each member's labels under its own label. The caller says which dims to extend:</p>
+<p>A collection over a dimension of the record's own may hold members with different labels on an extended dimension. <code>to_datarecord</code> of such a collection declares the dimension extended by the collection's dimension, and writes each member's labels under its own label. The caller says which dimensions to extend:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="n">PyPSACollection</span><span class="o">.</span><span class="n">to_datarecord</span><span class="p">(</span><span class="n">networks</span><span class="p">,</span> <span class="n">con</span><span class="p">,</span> <span class="n">extend</span><span class="o">=</span><span class="p">[</span><span class="s2">"snapshot"</span><span class="p">])</span>
 </code></pre></div>
-<p>Without <code>extend</code>, a collection whose members differ on a dim is refused, as today. With the dim extended, <code>to_datarecord(..., results_only=True, base=record)</code> of such a collection writes each member's results at its label, as rule 4 does for one network.</p>
-<p><code>build</code> of a record that keeps the coordinate refuses, and a collection build gives one model per label, each with its own labels on the extended dim:</p>
+<p>Without <code>extend</code>, a collection whose members differ on a dimension is refused, as today. With the dimension extended, <code>to_datarecord(..., results_only=True, base=record)</code> of such a collection writes each member's results at its label, as rule 4 does for one network.</p>
+<p><code>build</code> of a record that keeps the field refuses, and a collection build gives one model per label, each with its own labels on the extended dimension:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="n">PyPSA</span><span class="o">.</span><span class="n">build</span><span class="p">(</span><span class="n">record</span><span class="p">)</span>
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="c1"># UnsupportedRecordError: record cannot build a pypsa model; missing: unsupported dims ['weather_year']</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="c1"># UnsupportedRecordError: record cannot build a pypsa model; missing: unsupported dimensions ['weather_year']</span>
 <a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="n">PyPSACollection</span><span class="o">.</span><span class="n">build</span><span class="p">(</span><span class="n">record</span><span class="p">)</span>
 <a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="c1"># wy2010: 2010-01-01 00:00 to 02:00, wy2013: 2013-01-01 00:00 to 02:00</span>
 </code></pre></div>
 <h3 id="a-static-value-of-a-series-attribute">A static value of a series attribute<a class="headerlink" href="#a-static-value-of-a-series-attribute" title="Permanent link">&para;</a></h3>
-<p>A collection writes a series attribute's static value, such as <code>p_max_pu</code> at no snapshot, by one coordinate alone where the members differ. Where the members hold different values for one entity, each member's row has a NULL <code>snapshot</code> and its label in <code>weather_year</code>. Where they hold one value, it is one row with both NULL, so the common case writes no more rows than before. The members' values agree within the tolerance a collection already applies to static values.</p>
+<p>A collection writes a series attribute's static value, such as <code>p_max_pu</code> at no snapshot, by one field alone where the members differ. Where the members hold different values for one entity, each member's row has a NULL <code>snapshot</code> and its label in <code>weather_year</code>. Where they hold one value, it is one row with both NULL, so the common case writes no more rows than before. The members' values agree within the tolerance a collection already applies to static values.</p>
 <p>In a collection of wy2010 and wy2013, generator <code>backup</code> holds a static <code>p_max_pu</code> of 0.8 and 0.6, and generator <code>alike</code> holds 0.9 in both:</p>
 <table>
 <thead>
@@ -2683,12 +2743,12 @@ SPDX-License-Identifier: CC-BY-4.0
 </table>
 <p><code>PyPSA.build(record.select(weather_year="wy2013"))</code> gives <code>backup</code> a static <code>p_max_pu</code> of 0.6 and no series.</p>
 <h2 id="rationale">Rationale<a class="headerlink" href="#rationale" title="Permanent link">&para;</a></h2>
-<p><strong>One coordinate, not one record per label.</strong> Separate records duplicate every shared input, such as topology and costs, and lose the layer history that relates the runs.</p>
-<p><strong>A coordinate of the tool's dim, not a property per label.</strong> A property per label, such as <code>snapshot.segments_wy2013</code>, puts the label in a name. Nothing in the schema relates the name to the label. With the coordinate, <code>snapshot.segments</code> holds a value per <code>(weather_year, timestep)</code> tuple, and a selection gives one year's segments under the plain name.</p>
-<p><strong>Squeeze in the selection, not in the build.</strong> <code>select</code> already squeezes and <code>lift</code> already restores any coordinate. A tool that squeezed at build would need its own code for both.</p>
-<p><strong>The coordinate in its dim's column, not in a partial struct.</strong> Both spell the same address. The column needs no new rule in <code>select</code>, <code>lift</code> or the fold, and a NULL <code>weather_year</code> already broadcasts over every label, which keeps one row where the members agree. Rule 4 already writes a static result over the coordinate's dim as a column.</p>
-<p><strong>Explicit <code>extend</code>.</strong> Extending a dim whenever members differed would make the schema's shape depend on the data.</p>
-<p><strong>The cost.</strong> First, a record cannot gain an extra coordinate in a later layer; the writer of the root must declare it. Second, every row over the extended dim carries the extra field, so each series row is wider. Third, a tool cannot build the whole record as one model; it builds one model per label. Fourth, a row's label of the coordinate sits in the column or in the struct, and core reads it as one coordinate only through <code>select</code>.</p>
+<p><strong>One field, not one record per label.</strong> Separate records duplicate every shared input, such as topology and costs, and lose the layer history that relates the runs.</p>
+<p><strong>A field of the tool's dimension, not a property per label.</strong> A property per label, such as <code>snapshot.segments_wy2013</code>, puts the label in a name. Nothing in the schema relates the name to the label. With the field, <code>snapshot.segments</code> holds a value per <code>(weather_year, timestep)</code> tuple, and a selection gives one year's segments under the plain name.</p>
+<p><strong>Squeeze in the selection, not in the build.</strong> <code>select</code> already squeezes and <code>lift</code> already restores any field. A tool that squeezed at build would need its own code for both.</p>
+<p><strong>The field in its dimension's column, not in a partial struct.</strong> Both spell the same address. The column needs no new rule in <code>select</code>, <code>lift</code> or the fold, and a NULL <code>weather_year</code> already broadcasts over every label, which keeps one row where the members agree. Rule 4 already writes a static result over the field's dimension as a column.</p>
+<p><strong>Explicit <code>extend</code>.</strong> Extending a dimension whenever members differed would make the schema's shape depend on the data.</p>
+<p><strong>The cost.</strong> First, a record cannot gain an extra field in a later layer; the writer of the root must declare it. Second, every row over the extended dimension carries the extra field, so each series row is wider. Third, a tool cannot build the whole record as one model; it builds one model per label. Fourth, a row's label of the field sits in the column or in the struct, and core reads it as one field only through <code>select</code>.</p>
 <h2 id="usage">Usage<a class="headerlink" href="#usage" title="Permanent link">&para;</a></h2>
 <p>PyPSA-Eur writes five weather years once, each with its own timestamps:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="n">networks</span> <span class="o">=</span> <span class="n">pypsa</span><span class="o">.</span><span class="n">NetworkCollection</span><span class="p">(</span>
@@ -2710,27 +2770,27 @@ SPDX-License-Identifier: CC-BY-4.0
 <p><code>p_nom_opt</code> of wy2013 is at <code>weather_year="wy2013"</code> only, and each <code>p</code> row is at <code>{weather_year: "wy2013", timestep: ...}</code>. Each nuclear generator's static <code>p_max_pu</code> is at its weather year, and PyPSA-Eur drops its constant series.</p>
 <h2 id="implementation-notes">Implementation notes<a class="headerlink" href="#implementation-notes" title="Permanent link">&para;</a></h2>
 <ol>
-<li>PyPSA tool: rule 4 for a squeezed extra coordinate of <code>snapshot</code>, tested on a hand-built record.</li>
-<li>PyPSA tool: refuse results over a record whose extra coordinate's dim is outside <code>partial</code>.</li>
+<li>PyPSA tool: rule 4 for a squeezed extra field of <code>snapshot</code>, tested on a hand-built record.</li>
+<li>PyPSA tool: refuse results over a record whose extra field's dimension is outside <code>partial</code>.</li>
 <li>PyPSA tool: <code>extend</code> on <code>PyPSACollection.to_datarecord</code>, for a full export and for results.</li>
-<li>Core: an attribute addresses a multi-dim by one coordinate in that coordinate's dim column (<a href="#addressing-a-multi-dim-by-one-coordinate">addressing a multi-dim by one coordinate</a>).</li>
-<li>PyPSA tool: a series attribute's static value the members hold apart is at each member's label of the coordinate.</li>
+<li>Core: an attribute addresses a multi-dimension by one field in that field's dimension column (<a href="#addressing-a-multi-dimension-by-one-field">addressing a multi-dimension by one field</a>).</li>
+<li>PyPSA tool: a series attribute's static value the members hold apart is at each member's label of the field.</li>
 <li>The <code>Tool</code> protocol page states the four rules for every tool.</li>
 <li>A how-to guide on runs per weather year.</li>
 </ol>
-<p>Rules 1 to 3 already hold in the PyPSA tool. Steps 1, 4 and 5 are built on the branch of this DEP, and <code>pixi run test</code> passes with them. Over a squeezed coordinate, the results source checks the network's snapshots against the whole record and packs the squeezed label into each snapshot, as it already did for <code>period</code>. A series result over the extended dim is not widened over the coordinate's dim; a static result, such as <code>p_nom_opt</code>, is. Chained layers at wy2010 and wy2013 each keep their own <code>p_nom_opt</code>. Step 5 compares the members' static frames first, so it reads the long rows of a series only where a static value differs.</p>
+<p>Rules 1 to 3 already hold in the PyPSA tool. Steps 1, 4 and 5 are built on the branch of this DEP, and <code>pixi run test</code> passes with them. Over a squeezed field, the results source checks the network's snapshots against the whole record and packs the squeezed label into each snapshot, as it already did for <code>period</code>. A series result over the extended dimension is not widened over the field's dimension; a static result, such as <code>p_nom_opt</code>, is. Chained layers at wy2010 and wy2013 each keep their own <code>p_nom_opt</code>. Step 5 compares the members' static frames first, so it reads the long rows of a series only where a static value differs.</p>
 <h2 id="rejected-ideas">Rejected ideas<a class="headerlink" href="#rejected-ideas" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>Weather years on <code>scenario</code>.</strong> PyPSA keeps capacities the same in every scenario of one solve, so <code>scenario</code> cannot hold runs whose capacities differ.</li>
-<li><strong>Core flattens a multi-dim left with one coordinate.</strong> The selection's <code>snapshot</code> would change dtype, and <code>lift</code> would need to repack it.</li>
+<li><strong>Core flattens a multi-dimension left with one field.</strong> The selection's <code>snapshot</code> would change dtype, and <code>lift</code> would need to repack it.</li>
 <li><strong>The address as a partial <code>snapshot</code> struct</strong>, <code>weather_year</code> set and <code>period</code> and <code>timestep</code> NULL. The broadcast rule refuses a struct NULL in some fields and not all, and <code>write_layer</code> refuses such a row. <code>select(weather_year=...)</code> would also drop it, since it keeps a row whose struct is NULL or a tuple of the axis, and the partial struct is neither. Supporting it would change the broadcast rule, the fold and <code>select</code>.</li>
-<li><strong>A coordinate named apart from its dim</strong>, such as <code>snapshot</code> over <code>(member, timestep)</code> with <code>member</code> drawing on <code>weather_year</code>. DEP 23 accepts <code>p_max_pu</code> over <code>snapshot</code> and <code>weather_year</code> then, so core would not change. However, DEP 23 reads the field and the column as two coordinates, so a static row would mean one value at every snapshot of every weather year. A reader would also address <code>snapshot.member</code> for a weather year.</li>
+<li><strong>A field named apart from its dimension</strong>, such as <code>snapshot</code> over <code>(member, timestep)</code> with <code>member</code> drawing on <code>weather_year</code>. DEP 23 accepts <code>p_max_pu</code> over <code>snapshot</code> and <code>weather_year</code> then, so core would not change. However, DEP 23 reads the field and the column as two fields, so a static row would mean one value at every snapshot of every weather year. A reader would also address <code>snapshot.member</code> for a weather year.</li>
 <li><strong>A constant series per member</strong>, as PyPSA-Eur writes today. It pins a yearly value to every hour and holds 4,467,600 rows for 5 values.</li>
 </ul>
 <h2 id="open-issues">Open issues<a class="headerlink" href="#open-issues" title="Permanent link">&para;</a></h2>
 <ul>
-<li>How <code>settle</code> and <code>unpacked</code> read a row addressed by one coordinate on a record that keeps the coordinate, and whether core refuses a row holding two labels of it.</li>
-<li>Whether a collection should also extend a dim other than <code>snapshot</code>, such as <code>bus</code>, and whether every tool can build from such a record.</li>
+<li>How <code>settle</code> and <code>unpacked</code> read a row addressed by one field on a record that keeps the field, and whether core refuses a row holding two labels of it.</li>
+<li>Whether a collection should also extend a dimension other than <code>snapshot</code>, such as <code>bus</code>, and whether every tool can build from such a record.</li>
 <li>Whether <code>extend</code> belongs on <code>to_datarecord</code> or in a schema the caller passes.</li>
 <li>How a time aggregation that clusters over all weather years at once, rather than per weather year, reads an extended <code>snapshot</code>.</li>
 </ul>
@@ -2769,7 +2829,7 @@ SPDX-License-Identifier: CC-BY-4.0
       <nav class="md-footer__inner md-grid" aria-label="Footer" >
         
           
-          <a href="../dep-0035-a-record-holds-the-tables-it-reads/" class="md-footer__link md-footer__link--prev" aria-label="Previous: DEP 35: the workspace keeps the tables a record reads">
+          <a href="../dep-0040-a-commit-keeps-its-parents-properties/" class="md-footer__link md-footer__link--prev" aria-label="Previous: DEP 40: a commit keeps its parent&#39;s properties">
             <div class="md-footer__button md-icon">
               
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
@@ -2779,7 +2839,7 @@ SPDX-License-Identifier: CC-BY-4.0
                 Previous
               </span>
               <div class="md-ellipsis">
-                DEP 35: the workspace keeps the tables a record reads
+                DEP 40: a commit keeps its parent's properties
               </div>
             </div>
           </a>
