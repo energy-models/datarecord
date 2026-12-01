@@ -1214,8 +1214,8 @@ SPDX-License-Identifier: CC-BY-4.0
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
-<li>The PyPSA tool no longer imports PyPSA's private <code>_CLASS_MAPPING</code>, which
-  PyPSA/PyPSA#2128 removes (#184).</li>
+<li>The PyPSA tool finds a component's class by its list name and no longer
+  imports PyPSA's private <code>_CLASS_MAPPING</code> (#184).</li>
 <li>A GlobalConstraint keeps its <code>bus</code> on a round trip through
   <code>PyPSA.to_datarecord</code> and <code>PyPSA.build</code>, where <code>build</code> returned <code>""</code> (#162).</li>
 <li>A commit under a parent fills each property column that an axis file the
