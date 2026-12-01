@@ -577,7 +577,7 @@ def _one_labelled(record: RecordLike) -> dict[str, DuckDBPyRelation]:
 
 @dataclass(frozen=True)
 class Index:
-    """A pandas Index paired with a DuckDB relation carrying `_pos`, its row position, to restore its order."""
+    """A pandas Index and a temporary DuckDB table of its entries with `_pos`, their row position, valid inside the `with` block of `Index.of`."""
 
     index: pd.Index
     rel: DuckDBPyRelation
