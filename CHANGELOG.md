@@ -13,8 +13,8 @@ All notable changes to datarecord are documented here. The format follows
 
 ### Fixed
 
-- The PyPSA tool finds a component's class by its list name and no longer
-  imports PyPSA's private `_CLASS_MAPPING` (#184).
+- The PyPSA tool uses only public PyPSA names to find a component's class and
+  its ports (#184).
 
 ## v0.1.0a3 (2026-12-01)
 
