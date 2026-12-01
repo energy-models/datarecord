@@ -792,7 +792,7 @@ def _melt_batch(
     positions: pa.Array,
     values: pa.Array,
 ) -> pa.RecordBatch:
-    """The long rows of the series of `labels`, whose values `values` holds from its start.
+    """The long rows of the series of `labels`, whose values start at the beginning of `values`.
 
     `column` and `positions` are a full batch's label index and 1-based
     position, shared by every batch and sliced for the last, so a batch adds
@@ -3054,11 +3054,10 @@ class _NetworkSource:
         A column repeating `held`'s series is left out (`_differing`).
 
         The frame becomes one long arrow table, entity by entity, its values
-        a view of the frame where its layout allows. Each batch holds the
-        whole series of about a row group's values' worth of entities, so
-        DuckDB converts the batches in parallel, a parquet row group holds a
-        handful of entity names in runs, and every batch shares one label
-        index and one position array (`_melt_batch`).
+        a view of the frame where its layout allows. Each batch holds whole
+        entities, about a row group of values, so DuckDB converts the batches
+        in parallel and a parquet row group holds a handful of entity names
+        in runs.
 
         A value's 1-based position in its series indexes `_snapshot_labels`,
         so a label never becomes an SQL identifier or literal and is typed as
