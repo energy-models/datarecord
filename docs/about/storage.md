@@ -62,7 +62,9 @@ A small lookup that datarecord joins to long rows, such as the position of each 
 
 Joined with 8,760 snapshots, 4.38 million rows of `p_max_pu` are then estimated at 8,760 rows. Once the next lookup in the query is larger than that, DuckDB holds the long rows in memory instead of the lookup. A build of 20,000 generators over 8,760 hours went past 10 GB that way. Against a temporary table, the same join is estimated at 4.38 million rows, and DuckDB holds the lookup.
 
-The rejected alternatives keep the estimate wrong or reach beyond the query. A frame or an arrow table needs no table, but DuckDB cannot estimate a join with it. Switching off DuckDB's choice of side is a setting of the whole connection, so every other query on that connection loses the choice too.
+Long rows that datarecord builds from a framework's wide frame, such as the series of the PyPSA tool's export, are one long arrow table, not a row per entity holding its series as a list. DuckDB knows the row count of an arrow table, but it estimates `unnest` of a list column at one row per list. Melted with `unnest`, the 27.8 million rows of `p_max_pu` in a network of 1,469 generators over 26,280 hours were estimated at 1,059 rows. Joined to two members per generator, they took 2.6 s instead of 0.04 s as a table.
+
+The rejected alternatives keep the estimate wrong or reach beyond the query. A frame or an arrow table needs no table, but DuckDB cannot estimate a join with it. A list per entity needs no position column, but DuckDB cannot estimate its `unnest`. Switching off DuckDB's choice of side is a setting of the whole connection, so every other query on that connection loses the choice too.
 
 The cost is a change to the database's catalogue for each table created and dropped, after which DuckDB binds the open relations again. So datarecord creates a lookup once for the reads that share it, rather than once per read.
 

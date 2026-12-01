@@ -3058,13 +3058,15 @@ class _NetworkSource:
         whole series of about a row group's values' worth of entities, so
         DuckDB converts the batches in parallel, a parquet row group holds a
         handful of entity names in runs, and every batch shares one label
-        index and one position array (`_melt_batch`). A table rather than a list per entity, since
-        DuckDB estimates `unnest` at one row per list and would then hash the
-        melted side of any join.
+        index and one position array (`_melt_batch`).
 
         A value's 1-based position in its series indexes `_snapshot_labels`,
         so a label never becomes an SQL identifier or literal and is typed as
         declared. A NaN cell is a NULL row.
+
+        Notes
+        -----
+        - [why DuckDB must be able to estimate each relation](https://energy-models.github.io/datarecord/about/storage/#why-duckdb-must-be-able-to-estimate-each-relation)
         """
         wide = c.dynamic[attr]
         if held is not None and not wide.empty:
