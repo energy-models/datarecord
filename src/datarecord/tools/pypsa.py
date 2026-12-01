@@ -785,6 +785,33 @@ def _names(index: pd.Index) -> pd.Index:
     return index.get_level_values("name") if isinstance(index, pd.MultiIndex) else index
 
 
+def _melt_batch(
+    labels: dict[str, pd.Index],
+    steps: int,
+    column: pa.Array,
+    positions: pa.Array,
+    values: pa.Array,
+) -> pa.RecordBatch:
+    """The long rows of the series of `labels`, whose values `values` holds from its start.
+
+    `column` and `positions` are a full batch's label index and 1-based
+    position, shared by every batch and sliced for the last, so a batch adds
+    only its labels to what the frame already holds.
+    """
+    rows = len(labels[ENTITY]) * steps
+    index = column.slice(0, rows)
+    return pa.RecordBatch.from_pydict(
+        {
+            **{
+                k: pa.DictionaryArray.from_arrays(index, pa.array(v))
+                for k, v in labels.items()
+            },
+            "_pos": positions.slice(0, rows),
+            "value": values.slice(0, rows),
+        }
+    )
+
+
 def _series_labels(columns: pd.Index) -> dict[str, pd.Index]:
     """The entity of each column of a dynamic frame, and its scenario on a stochastic network."""
     labels = {ENTITY: columns.get_level_values(-1)}
@@ -2820,6 +2847,13 @@ class _NetworkSource:
         )
 
     @cached_property
+    def _snapshot_labels(self) -> DuckDBPyRelation:
+        """One row holding the labels of `_snapshot_rel` in PyPSA's order as the list `_labels`."""
+        return self._snapshot_positions.aggregate(
+            f"list({SNAPSHOT} ORDER BY _pos) AS _labels"
+        )
+
+    @cached_property
     def _snapshot_column(self) -> Expression:
         """The one `snapshot` column the schema declares, over the columns of `_snapshots`."""
         if SNAPSHOT not in self.schema.multi_dimensions:
@@ -3019,17 +3053,18 @@ class _NetworkSource:
 
         A column repeating `held`'s series is left out (`_differing`).
 
-        Each column becomes one arrow row holding its series as a list, a
-        view of the frame where its layout allows. The rows are batched by
-        about a row group's values, so DuckDB converts and melts the batches in
-        parallel, each a slice of the frame, and a parquet row group holds only
-        a handful of entity names, which its dictionary encodes.
+        The frame becomes one long arrow table, entity by entity, its values
+        a view of the frame where its layout allows. Each batch holds the
+        whole series of about a row group's values' worth of entities, so
+        DuckDB converts the batches in parallel, a parquet row group holds a
+        handful of entity names in runs, and every batch shares one label
+        index and one position array (`_melt_batch`). A table rather than a list per entity, since
+        DuckDB estimates `unnest` at one row per list and would then hash the
+        melted side of any join.
 
-        Each series is melted by a cross join with `_snapshot_positions`,
-        indexing its list by position, because `unnest` makes DuckDB estimate
-        one row per list and hash the melted side of any join. A label never
-        becomes an SQL identifier or literal and is typed as declared. A NaN
-        cell is a NULL row.
+        A value's 1-based position in its series indexes `_snapshot_labels`,
+        so a label never becomes an SQL identifier or literal and is typed as
+        declared. A NaN cell is a NULL row.
         """
         wide = c.dynamic[attr]
         if held is not None and not wide.empty:
@@ -3038,24 +3073,29 @@ class _NetworkSource:
         if wide.empty:
             return None
         labels = _series_labels(wide.columns)
-        steps = len(wide.index)
+        steps, width = wide.shape
+        per = max(1, _MELT_BATCH // steps)
+        column = pa.array(np.repeat(np.arange(per, dtype=np.int32), steps))
+        positions = pa.array(np.tile(np.arange(1, steps + 1, dtype=np.int32), per))
         # PyPSA's float64 frame is one F-contiguous block: a zero-copy view, not a round trip
         values = pa.array(wide.to_numpy().T.reshape(-1), from_pandas=True)
-        offsets = pa.array(np.arange(0, len(values) + 1, steps))
-        table = pa.table(
-            {
-                **{k: pa.array(v) for k, v in labels.items()},
-                "values": pa.LargeListArray.from_arrays(offsets, values),
-            }
-        )
-        batches = table.to_batches(max_chunksize=max(1, _MELT_BATCH // steps))
-        series = self.con.from_arrow(pa.Table.from_batches(batches))
+        batches = [
+            _melt_batch(
+                {k: v[start : start + per] for k, v in labels.items()},
+                steps,
+                column,
+                positions,
+                values.slice(start * steps),
+            )
+            for start in range(0, width, per)
+        ]
+        melted = self.con.from_arrow(pa.Table.from_batches(batches))
         scenario = col(SCENARIO) if SCENARIO in labels else lit(None)
-        return series.cross(self._snapshot_positions).project(
+        return melted.cross(self._snapshot_labels).project(
             col(ENTITY).cast(sqltypes.VARCHAR).alias(ENTITY),
-            col(SNAPSHOT),
+            fn.list_extract(col("_labels"), col("_pos")).alias(SNAPSHOT),
             scenario.cast(sqltypes.VARCHAR).alias(SCENARIO),
-            fn.list_extract(col("values"), col("_pos")).alias("value"),
+            col("value"),
         )
 
     def _series_coordinates(self, columns: pd.Index, dim: str) -> DuckDBPyRelation:
