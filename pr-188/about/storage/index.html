@@ -987,10 +987,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#why-a-lookup-joined-to-long-rows-is-a-table" class="md-nav__link">
+  <a href="#why-duckdb-must-be-able-to-estimate-each-relation" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Why a lookup joined to long rows is a table
+        Why DuckDB must be able to estimate each relation
       
     </span>
   </a>
@@ -1213,10 +1213,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#why-a-lookup-joined-to-long-rows-is-a-table" class="md-nav__link">
+  <a href="#why-duckdb-must-be-able-to-estimate-each-relation" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Why a lookup joined to long rows is a table
+        Why DuckDB must be able to estimate each relation
       
     </span>
   </a>
@@ -1285,13 +1285,14 @@ SPDX-License-Identifier: CC-BY-4.0
 <p>The rejected alternative is one schema per store, in a shared manifest that each widening write updates. Every widening write would update that one file. Each write would race on it, a writer could lose the race after writing its layer, and one branch's new attribute would widen its siblings.</p>
 <p>With a manifest per layer, a commit checks its schema against its parent's manifest, which no later write changes. No write has a shared file to race on or retry, so two writers that widen one parent at once both commit.</p>
 <p>The cost is that a widening applies only to the revisions whose ancestry declares it. Two sibling branches may declare one name differently, which matters when you read them side by side. <code>materialise</code> writes a revision's fold under <code>resolved/</code>, the one kind of file that is not create-only. Two writers that materialise one revision write the same content. A standalone directory has no claim, so it takes one writer, and <code>ws.write</code> refuses a URI that already exists.</p>
-<h2 id="why-a-lookup-joined-to-long-rows-is-a-table">Why a lookup joined to long rows is a table<a class="headerlink" href="#why-a-lookup-joined-to-long-rows-is-a-table" title="Permanent link">&para;</a></h2>
-<p>A small lookup that datarecord joins to long rows, such as the position of each snapshot, is a temporary DuckDB table, not a pandas frame or an arrow table. DuckDB chooses which side of a join to hold in memory from its estimate of each side. It estimates a join from the distinct counts of the join columns, and it keeps those counts for its own tables and for dictionary-encoded parquet columns. A frame or an arrow table has none, so DuckDB estimates the join at the lookup's size.</p>
+<h2 id="why-duckdb-must-be-able-to-estimate-each-relation">Why DuckDB must be able to estimate each relation<a class="headerlink" href="#why-duckdb-must-be-able-to-estimate-each-relation" title="Permanent link">&para;</a></h2>
+<p>DuckDB chooses which side of a join to hold in memory from its estimate of each side. A relation that DuckDB estimates far below its real size is held in memory once it meets a smaller one, so datarecord builds no relation that DuckDB cannot estimate.</p>
+<p>A small lookup that datarecord joins to long rows, such as the position of each snapshot, is therefore a temporary DuckDB table, not a pandas frame or an arrow table. DuckDB estimates a join from the distinct counts of the join columns, and it keeps those counts for its own tables and for dictionary-encoded parquet columns. A frame or an arrow table has none, so DuckDB estimates the join at the lookup's size.</p>
 <p>Joined with 8,760 snapshots, 4.38 million rows of <code>p_max_pu</code> are then estimated at 8,760 rows. Once the next lookup in the query is larger than that, DuckDB holds the long rows in memory instead of the lookup. A build of 20,000 generators over 8,760 hours went past 10 GB that way. Against a temporary table, the same join is estimated at 4.38 million rows, and DuckDB holds the lookup.</p>
 <p>The rejected alternatives keep the estimate wrong or reach beyond the query. A frame or an arrow table needs no table, but DuckDB cannot estimate a join with it. Switching off DuckDB's choice of side is a setting of the whole connection, so every other query on that connection loses the choice too.</p>
 <p>The cost is a change to the database's catalogue for each table created and dropped, after which DuckDB binds the open relations again. So datarecord creates a lookup once for the reads that share it, rather than once per read.</p>
 <h2 id="what-you-can-now-judge">What you can now judge<a class="headerlink" href="#what-you-can-now-judge" title="Permanent link">&para;</a></h2>
-<p>You can now judge where to put a store, whether to keep a DuckDB file between runs, how many jobs may write at once, and why a lookup you join to long rows belongs in a DuckDB table.</p>
+<p>You can now judge where to put a store, whether to keep a DuckDB file between runs, how many jobs may write at once, and why a relation that DuckDB cannot estimate costs memory in a join.</p>
 
 
 
