@@ -590,11 +590,11 @@ class Index:
         con: DuckDBPyConnection,
         keys: pd.DataFrame | None = None,
     ) -> Iterator[Index]:
-        """`index` keyed by its own levels, or by `keys`, one row per entry in its order, for the `with` block.
+        """`index` keyed by its own levels, or by `keys`, one row per entry in its order, as a temporary table for the `with` block.
 
-        Its relation is a temporary table dropped on exit: a join with long
-        rows is estimated by the table's distinct counts, which a frame or
-        arrow scan has none of, so DuckDB hashes the index, not the rows.
+        Notes
+        -----
+        - [why a lookup joined to long rows is a table](https://energy-models.github.io/datarecord/about/storage/#why-a-lookup-joined-to-long-rows-is-a-table)
         """
         df = index.to_frame(index=False) if keys is None else keys
         with scratch_table(con, con.from_df(df).project(star(), _POS)) as rel:
