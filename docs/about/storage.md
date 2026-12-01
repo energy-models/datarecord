@@ -54,6 +54,16 @@ With a manifest per layer, a commit checks its schema against its parent's manif
 
 The cost is that a widening applies only to the revisions whose ancestry declares it. Two sibling branches may declare one name differently, which matters when you read them side by side. `materialise` writes a revision's fold under `resolved/`, the one kind of file that is not create-only. Two writers that materialise one revision write the same content. A standalone directory has no claim, so it takes one writer, and `ws.write` refuses a URI that already exists.
 
+## Why a lookup joined to long rows is a table
+
+A small lookup that datarecord joins to long rows, such as the position of each snapshot, is a temporary DuckDB table, not a pandas frame or an arrow table. DuckDB chooses which side of a join to hold in memory from its estimate of each side. It estimates a join from the distinct counts of the join columns, and it keeps those counts for its own tables and for dictionary-encoded parquet columns. A frame or an arrow table has none, so DuckDB estimates the join at the lookup's size.
+
+Joined with 8,760 snapshots, 4.38 million rows of `p_max_pu` are then estimated at 8,760 rows. Once the next lookup in the query is larger than that, DuckDB holds the long rows in memory instead of the lookup. A build of 20,000 generators over 8,760 hours went past 10 GB that way. Against a temporary table, the same join is estimated at 4.38 million rows, and DuckDB holds the lookup.
+
+The rejected alternatives keep the estimate wrong or reach beyond the query. A frame or an arrow table needs no table, but DuckDB cannot estimate a join with it. Switching off DuckDB's choice of side is a setting of the whole connection, so every other query on that connection loses the choice too.
+
+The cost is a change to the database's catalogue for each table created and dropped, after which DuckDB binds the open relations again. So datarecord creates a lookup once for the reads that share it, rather than once per read.
+
 ## What you can now judge
 
-You can now judge where to put a store, whether to keep a DuckDB file between runs, and how many jobs may write at once.
+You can now judge where to put a store, whether to keep a DuckDB file between runs, how many jobs may write at once, and why a lookup you join to long rows belongs in a DuckDB table.
