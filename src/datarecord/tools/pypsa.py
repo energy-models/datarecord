@@ -594,7 +594,7 @@ class Index:
 
         Notes
         -----
-        - [why a lookup joined to long rows is a table](https://energy-models.github.io/datarecord/about/storage/#why-a-lookup-joined-to-long-rows-is-a-table)
+        - [why DuckDB must be able to estimate each relation](https://energy-models.github.io/datarecord/about/storage/#why-duckdb-must-be-able-to-estimate-each-relation)
         """
         df = index.to_frame(index=False) if keys is None else keys
         with scratch_table(con, con.from_df(df).project(star(), _POS)) as rel:

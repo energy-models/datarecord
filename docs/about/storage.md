@@ -54,9 +54,11 @@ With a manifest per layer, a commit checks its schema against its parent's manif
 
 The cost is that a widening applies only to the revisions whose ancestry declares it. Two sibling branches may declare one name differently, which matters when you read them side by side. `materialise` writes a revision's fold under `resolved/`, the one kind of file that is not create-only. Two writers that materialise one revision write the same content. A standalone directory has no claim, so it takes one writer, and `ws.write` refuses a URI that already exists.
 
-## Why a lookup joined to long rows is a table
+## Why DuckDB must be able to estimate each relation
 
-A small lookup that datarecord joins to long rows, such as the position of each snapshot, is a temporary DuckDB table, not a pandas frame or an arrow table. DuckDB chooses which side of a join to hold in memory from its estimate of each side. It estimates a join from the distinct counts of the join columns, and it keeps those counts for its own tables and for dictionary-encoded parquet columns. A frame or an arrow table has none, so DuckDB estimates the join at the lookup's size.
+DuckDB chooses which side of a join to hold in memory from its estimate of each side. A relation that DuckDB estimates far below its real size is held in memory once it meets a smaller one, so datarecord builds no relation that DuckDB cannot estimate.
+
+A small lookup that datarecord joins to long rows, such as the position of each snapshot, is therefore a temporary DuckDB table, not a pandas frame or an arrow table. DuckDB estimates a join from the distinct counts of the join columns, and it keeps those counts for its own tables and for dictionary-encoded parquet columns. A frame or an arrow table has none, so DuckDB estimates the join at the lookup's size.
 
 Joined with 8,760 snapshots, 4.38 million rows of `p_max_pu` are then estimated at 8,760 rows. Once the next lookup in the query is larger than that, DuckDB holds the long rows in memory instead of the lookup. A build of 20,000 generators over 8,760 hours went past 10 GB that way. Against a temporary table, the same join is estimated at 4.38 million rows, and DuckDB holds the lookup.
 
@@ -66,4 +68,4 @@ The cost is a change to the database's catalogue for each table created and drop
 
 ## What you can now judge
 
-You can now judge where to put a store, whether to keep a DuckDB file between runs, how many jobs may write at once, and why a lookup you join to long rows belongs in a DuckDB table.
+You can now judge where to put a store, whether to keep a DuckDB file between runs, how many jobs may write at once, and why a relation that DuckDB cannot estimate costs memory in a join.
