@@ -2820,13 +2820,6 @@ class _NetworkSource:
         )
 
     @cached_property
-    def _snapshot_labels(self) -> DuckDBPyRelation:
-        """One row holding the labels of `_snapshot_rel` in PyPSA's order as the list `_labels`."""
-        return self._snapshot_positions.aggregate(
-            f"list({SNAPSHOT} ORDER BY _pos) AS _labels"
-        )
-
-    @cached_property
     def _snapshot_column(self) -> Expression:
         """The one `snapshot` column the schema declares, over the columns of `_snapshots`."""
         if SNAPSHOT not in self.schema.multi_dimensions:
@@ -3027,16 +3020,16 @@ class _NetworkSource:
         A column repeating `held`'s series is left out (`_differing`).
 
         Each column becomes one arrow row holding its series as a list, a
-        view of the frame where its layout allows, which DuckDB unnests entity
-        by entity: a parquet row group then holds a handful of entity names,
-        which its dictionary encodes, where snapshot-major rows put every name
-        in each row group and leave them unencoded. The rows are batched by
-        about a row group's values, so DuckDB converts and unnests the batches
-        in parallel, each a slice of the frame.
+        view of the frame where its layout allows. The rows are batched by
+        about a row group's values, so DuckDB converts and melts the batches in
+        parallel, each a slice of the frame, and a parquet row group holds only
+        a handful of entity names, which its dictionary encodes.
 
-        A value's position in its list indexes `_snapshot_labels`, so a label
-        never becomes an SQL identifier or literal and is typed as declared.
-        A NaN cell is a NULL row.
+        Each series is melted by a cross join with `_snapshot_positions`,
+        indexing its list by position, because `unnest` makes DuckDB estimate
+        one row per list and hash the melted side of any join. A label never
+        becomes an SQL identifier or literal and is typed as declared. A NaN
+        cell is a NULL row.
         """
         wide = c.dynamic[attr]
         if held is not None and not wide.empty:
@@ -3056,17 +3049,13 @@ class _NetworkSource:
             }
         )
         batches = table.to_batches(max_chunksize=max(1, _MELT_BATCH // steps))
-        melted = self.con.from_arrow(pa.Table.from_batches(batches)).project(
-            *map(col, labels),
-            fn.unnest(col("values")).alias("value"),
-            fn.generate_subscripts(col("values"), lit(1)).alias("_pos"),
-        )
+        series = self.con.from_arrow(pa.Table.from_batches(batches))
         scenario = col(SCENARIO) if SCENARIO in labels else lit(None)
-        return melted.cross(self._snapshot_labels).project(
+        return series.cross(self._snapshot_positions).project(
             col(ENTITY).cast(sqltypes.VARCHAR).alias(ENTITY),
-            fn.list_extract(col("_labels"), col("_pos")).alias(SNAPSHOT),
+            col(SNAPSHOT),
             scenario.cast(sqltypes.VARCHAR).alias(SCENARIO),
-            col("value"),
+            fn.list_extract(col("values"), col("_pos")).alias("value"),
         )
 
     def _series_coordinates(self, columns: pd.Index, dim: str) -> DuckDBPyRelation:
