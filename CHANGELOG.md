@@ -9,7 +9,7 @@ SPDX-License-Identifier: CC-BY-4.0
 All notable changes to datarecord are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## v0.1.0a3 (2026-12-01)
 
 ### Changed
 
@@ -26,11 +26,6 @@ All notable changes to datarecord are documented here. The format follows
   in `bus`, `sense`, `carrier_attribute` or `investment_period` is refused, as
   for any property. Export a network again to rewrite a record that the PyPSA
   tool wrote before.
-
-### Fixed
-
-- A GlobalConstraint keeps its `bus` on a round trip through
-  `PyPSA.to_datarecord` and `PyPSA.build`, where `build` returned `""` (#162).
 - A commit under a parent fills each property column that an axis file the
   layer writes lacks with the parent's values, by label, NULL on a new label.
   Such a column used to read NULL. To set a property to NULL, a source writes
@@ -39,6 +34,8 @@ All notable changes to datarecord are documented here. The format follows
 
 ### Fixed
 
+- A GlobalConstraint keeps its `bus` on a round trip through
+  `PyPSA.to_datarecord` and `PyPSA.build`, where `build` returned `""` (#162).
 - `PyPSA.to_datarecord(n, con, base=record)` declares each property `base`
   declares on a dimension of the network and the network lacks, such as a
   snapshot property another tool added. The store fills its column from
