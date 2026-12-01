@@ -1831,7 +1831,7 @@ class _PortTable:
 @cache
 def _port_table(ctype: str) -> _PortTable:
     """`ctype`'s `_PortTable`, from PyPSA's registry and component class."""
-    from pypsa.components import Multiport, component_class
+    from pypsa.components import COMPONENT_CLASSES, Multiport
     from pypsa.components.types import get as get_component_type
 
     component = get_component_type(ctype)
@@ -1844,7 +1844,7 @@ def _port_table(ctype: str) -> _PortTable:
         for stem, port in [match.groups()]
     ]
     declared = frozenset(port for stem, port in suffixed if stem == BUS)
-    cls = component_class(ctype)
+    cls = COMPONENT_CLASSES[ctype]
     extends = issubclass(cls, Multiport)
     unsuffixed = cls.unsuffixed_attrs if extends else frozenset()
     return _PortTable(
