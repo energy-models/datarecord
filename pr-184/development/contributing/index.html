@@ -1451,18 +1451,20 @@ Beyond <code>duckdb</code>, <code>pydantic</code> and <code>mathspec</code>, cor
 features consistent with this schema-declared, DuckDB-backed,
 lazily-evaluated design.</p>
 <h2 id="releasing">Releasing<a class="headerlink" href="#releasing" title="Permanent link">&para;</a></h2>
-<p>The version lives in <code>[project].version</code> in <code>pyproject.toml</code>, and there is no
-VCS-derived versioning. <code>CHANGELOG.md</code> tracks user-facing changes under an
-<code>[Unreleased]</code> heading between releases.</p>
+<p>The release tag sets the version. <code>pyproject.toml</code> keeps <code>version = "0.0.0"</code>,
+and the build workflow replaces it with the tag name, without the leading <code>v</code>.
+<code>CHANGELOG.md</code> tracks user-facing changes under an <code>[Unreleased]</code> heading
+between releases.</p>
 <p>To cut <code>vX.Y.Z</code>:</p>
 <ol>
-<li>Confirm <code>pixi run test</code> and <code>pixi run -e docs docs-build</code> pass , ideally on
+<li>Confirm <code>pixi run test</code> and <code>pixi run -e docs docs-build</code> pass, ideally on
    a release pull request.</li>
 <li>Rename the <code>[Unreleased]</code> heading in <code>CHANGELOG.md</code> to
-   <code>vX.Y.Z</code> with the release date, set <code>version</code> in <code>pyproject.toml</code>, and set
-   <code>Version</code> to <code>vX.Y.Z</code> in every DEP header reading <code>Unreleased</code>.</li>
+   <code>vX.Y.Z</code> with the release date, and set <code>Version</code> to <code>vX.Y.Z</code> in every DEP
+   header reading <code>Unreleased</code>.</li>
 <li>Merge the release pull request, then tag the merge commit <code>vX.Y.Z</code> and create
-   the GitHub release from that tag.</li>
+   the GitHub release from that tag. The tag starts the build workflow, which
+   publishes the package to PyPI.</li>
 <li>Open a follow-up adding a fresh <code>[Unreleased]</code> heading to <code>CHANGELOG.md</code>.</li>
 </ol>
 <h2 id="ai-assisted-contributions">AI-assisted contributions<a class="headerlink" href="#ai-assisted-contributions" title="Permanent link">&para;</a></h2>
