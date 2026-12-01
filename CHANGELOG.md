@@ -30,7 +30,7 @@ All notable changes to datarecord are documented here. The format follows
 ### Fixed
 
 - The PyPSA tool no longer imports PyPSA's private `_CLASS_MAPPING`, which
-  PyPSA/PyPSA#2128 removes.
+  PyPSA/PyPSA#2128 removes (#184).
 - A GlobalConstraint keeps its `bus` on a round trip through
   `PyPSA.to_datarecord` and `PyPSA.build`, where `build` returned `""` (#162).
 - A commit under a parent fills each property column that an axis file the
