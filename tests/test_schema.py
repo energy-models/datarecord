@@ -142,6 +142,35 @@ def test_a_per_attribute_lookup_refuses_an_undeclared_attribute(lookup):
         lookup(_schema())
 
 
+@pytest.mark.parametrize(
+    ("draws_on", "refused"), [("bus", False), ("node", True)], ids=["own", "other"]
+)
+def test_a_field_beside_a_dimension_of_its_name_draws_on_that_dimension(
+    draws_on, refused
+):
+    """A field `bus` drawing on `bus` is one field with the `bus` column; drawing on `node`, `bus=` would address two dimensions.
+
+    Notes
+    -----
+    - [a multi-dimension's column](https://energy-models.github.io/datarecord/reference/data-model/#a-multi-dimensions-column)
+    """
+    dim = Dimension(dtype="str")
+    declared = {
+        "dimensions": {
+            "entity": dim,
+            "bus": dim,
+            "node": dim,
+            "connection": Dimension(over={"entity": "entity", "bus": draws_on}),
+        },
+        "attributes": {"x": AttributeSpec(dtype="float", dims={"connection", "bus"})},
+    }
+    if refused:
+        with pytest.raises(ValueError, match="share a name"):
+            Schema(**declared)
+    else:
+        assert Schema(**declared).dimensions_of("x") == ("bus", "connection")
+
+
 def _with_entity_property(name: str, spec: PropertySpec) -> dict:
     """`_schema`'s properties with `name` added to `entity`'s."""
     return {"entity": {**_schema().properties["entity"], name: spec}}

@@ -569,7 +569,10 @@ def _validate_frame(
             )
             raise ValueError(msg)
         schema.check_multi_dimension_columns(
-            schema.multi_dimensions_of(name), rel, carrier=f"attributes/{name}.parquet"
+            schema.multi_dimensions_of(name),
+            rel,
+            carrier=f"attributes/{name}.parquet",
+            own=schema.attributes[name].dims,
         )
         return
 

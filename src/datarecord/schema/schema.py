@@ -280,7 +280,11 @@ class Schema(_Declared):
                 msg = f"attribute {attr!r} is addressed by undeclared dimensions {unknown}"
                 raise ValueError(msg)
             for multi in self.multi_dimensions_of(attr):
-                twice = sorted(set(self.over(multi)) & attr_spec.dims)
+                twice = sorted(
+                    c
+                    for c, d in self.over(multi).items()
+                    if c in attr_spec.dims and c != d
+                )
                 if twice:
                     msg = (
                         f"attribute {attr!r} is addressed by the multi-dimension "
@@ -620,6 +624,7 @@ class Schema(_Declared):
         rel: DuckDBPyRelation,
         *,
         carrier: str,
+        own: Container[str] = frozenset(),
     ) -> None:
         """Reject each of `multi_dimensions` carried other than as one struct column of exactly its fields.
 
@@ -630,6 +635,9 @@ class Schema(_Declared):
         ----------
         carrier
             What carries the columns, named in the message.
+        own
+            The dimensions the carrier holds as columns of their own, beside
+            a field of their name inside a struct.
 
         Raises
         ------
@@ -645,7 +653,7 @@ class Schema(_Declared):
         types = dict(zip(rel.columns, rel.types, strict=True))
         for multi in multi_dimensions:
             over = list(self.over(multi))
-            flat = [c for c in over if c in types]
+            flat = [c for c in over if c in types and c not in own]
             dtype = types.get(multi)
             fields = (
                 over
