@@ -42,6 +42,7 @@ from duckdb import (
     sqltypes,
 )
 from duckdb import StarExpression as star
+from duckdb.sqltypes import DuckDBPyType
 
 from datarecord.duck import (
     empty_relation,
@@ -166,6 +167,10 @@ _RTOL, _ATOL = 1e-5, 1e-8
 _FLOATS = (sqltypes.DOUBLE, sqltypes.FLOAT)
 #: A row's position in its relation, from 1, as `Index` orders by.
 _POS = row_number().over().alias("_pos")
+#: A static column naming a member's bus: a one-port type's `bus`, a branch's `bus0`, ...
+_BUS_COLUMN = re.compile(r"bus\d*")
+#: The page setting the order in which a plan's steps build a network.
+_STEPS = "https://energy-models.github.io/datarecord/reference/tools/#building-a-plan-step-by-step"
 
 
 @dataclass(frozen=True)
@@ -280,11 +285,6 @@ class NetworkShape:
     @property
     def multiperiod(self) -> bool:
         return not self.periods.empty
-
-    @property
-    def index_names(self) -> list[str]:
-        """The static frame's index: PyPSA carries `scenario` as a level."""
-        return [SCENARIO, "entity"] if self.stochastic else ["entity"]
 
 
 def _shape_properties(schema: RecordSchema, dim: str) -> list[str]:
@@ -584,64 +584,47 @@ class Index:
 
     @classmethod
     @contextmanager
-    def of(
-        cls,
-        index: pd.Index,
-        con: DuckDBPyConnection,
-        keys: pd.DataFrame | None = None,
-    ) -> Iterator[Index]:
-        """`index` keyed by its own levels, or by `keys`, one row per entry in its order, as a temporary table for the `with` block.
+    def of(cls, index: pd.Index, con: DuckDBPyConnection) -> Iterator[Index]:
+        """`index` keyed by its own levels, one row per entry in its order, as a temporary table for the `with` block.
 
         Notes
         -----
         - [why DuckDB must be able to estimate each relation](https://energy-models.github.io/datarecord/about/storage/#why-duckdb-must-be-able-to-estimate-each-relation)
         """
-        df = index.to_frame(index=False) if keys is None else keys
+        df = index.to_frame(index=False)
         with scratch_table(con, con.from_df(df).project(star(), _POS)) as rel:
             yield cls(index, rel)
 
 
 def _assign_static(
-    static: DuckDBPyRelation,
+    members: DuckDBPyRelation,
     attributes: Mapping[str, tuple[DuckDBPyRelation, Flags]],
-    shape: NetworkShape,
-    scenarios: Index,
+    keys: Sequence[str],
+    levels: Sequence[str],
+    scenarios: pd.Index | None,
     con: DuckDBPyConnection,
 ) -> pd.DataFrame:
-    """`static`, repeated per scenario where stochastic, with each attribute's static rows assigned: the wide frame in `_pos` order.
+    """`members` with each attribute's static rows assigned: the wide frame indexed by `keys`, in member order, scenario by scenario in `scenarios` order where given.
 
-    An attribute addressed by `snapshot` is static only on its NULL-snapshot
-    rows; one not addressed by it is static throughout.
+    A static row is NULL in each of `levels`. An attribute that only some
+    rows address by `snapshot` gives no column.
 
     Notes
     -----
     - [flags](https://energy-models.github.io/datarecord/reference/record/#flags)
     """
-    keys = shape.index_names
-    if shape.stochastic and SCENARIO not in static.columns:
-        static = _at_each_scenario(static, scenarios.rel)
-
-    picked: dict[str, DuckDBPyRelation] = {}
-    over_snapshots: set[str] = set()
-    for attr, (long, flags) in attributes.items():
-        addressed = SNAPSHOT in (flags.varies | flags.broadcast)
-        if addressed and SNAPSHOT not in flags.broadcast:
-            continue
-        rows = long
-        if shape.stochastic and SCENARIO not in rows.columns:
-            rows = _at_each_scenario(rows, scenarios.rel)
-        picked[attr] = rows
-        if addressed:
-            over_snapshots.add(attr)
-
-    frame = _left_join_values(static, picked, over_snapshots, keys, con)
-    if shape.stochastic:
+    picked = {
+        attr: long
+        for attr, (long, flags) in attributes.items()
+        if SNAPSHOT in flags.broadcast or SNAPSHOT not in flags.varies
+    }
+    static = members.project(star(), _POS)
+    frame = _left_join_values(static, picked, keys, levels, con)
+    if scenarios is not None:
         frame = frame.sort_values(
-            SCENARIO,
-            kind="stable",
-            key=lambda s: s.map({v: i for i, v in enumerate(scenarios.index)}),
+            SCENARIO, kind="stable", key=lambda s: s.map(scenarios.get_loc)
         )
-    return frame.set_index(keys)
+    return frame.set_index(list(keys))
 
 
 def _at_each_scenario(
@@ -656,11 +639,11 @@ def _at_each_scenario(
 def _left_join_values(
     static: DuckDBPyRelation,
     values: Mapping[str, DuckDBPyRelation],
-    over_snapshots: Container[str],
     keys: Sequence[str],
+    levels: Sequence[str],
     con: DuckDBPyConnection,
 ) -> pd.DataFrame:
-    """`static` with each of `values` left-joined on `keys` as its named column, in `_pos` order, `_pos` dropped.
+    """`static` with the static rows of each of `values` left-joined on `keys` as its named column, in `_pos` order, `_pos` dropped.
 
     A value fills its column where `static` has none, and one with no static
     row is dropped. Each relation is held in a table of its own for the joins:
@@ -669,19 +652,16 @@ def _left_join_values(
     Parameters
     ----------
     values
-        Long rows carrying `keys` and `value`, one per key, by the column they fill.
-    over_snapshots
-        Names in `values` of whose rows only the NULL-snapshot ones are static.
+        Long rows carrying `keys`, `levels` and `value`, by the column they
+        fill; a row NULL in each of `levels` is static, one per key.
     """
+    untimed = _untimed_rows(levels)
     with ExitStack() as tables:
         joined = tables.enter_context(scratch_table(con, static)).set_alias("s")
         exprs = {}
         for i, (name, long) in enumerate(values.items()):
-            rows = (
-                long.filter(col(SNAPSHOT).isnull()) if name in over_snapshots else long
-            )
             alias = f"a{i}"
-            held = rows.project(*(col(k) for k in keys), col("value"))
+            held = long.filter(untimed).project(*(col(k) for k in keys), col("value"))
             picked = tables.enter_context(scratch_table(con, held)).set_alias(alias)
             joined = joined.join(
                 picked, ex_all(col("s", k) == col(alias, k) for k in keys), how="left"
@@ -701,9 +681,14 @@ def _left_join_values(
         )
 
 
+def _untimed_rows(levels: Iterable[str]) -> Expression:
+    """Whether a long row is static: NULL in each snapshot level."""
+    return ex_all(col(level).isnull() for level in levels)
+
+
 def _series_frame(
     rows: DuckDBPyRelation,
-    shape: NetworkShape,
+    keys: Sequence[str],
     snapshots: Index,
     static_index: pd.Index,
     con: DuckDBPyConnection,
@@ -713,16 +698,15 @@ def _series_frame(
     Only the columns the rows fill, in `static_index` order: PyPSA takes
     every column given as a series, so completing them would move a static
     component into `dynamic`. A row is placed by the positions of its
-    snapshot and entity, so a name never becomes an SQL identifier. A
-    multi-dimension snapshot is matched by its fields (`NetworkShape.snapshots`).
+    snapshot and of its member by `keys`, so a name never becomes an SQL
+    identifier. A row's snapshot is matched by the levels of `snapshots`.
     """
-    keys = shape.index_names
-    rows = unpacked(shape.schema, SNAPSHOT, rows).set_alias("r")
+    rows = rows.set_alias("r")
     with Index.of(static_index.set_names(keys), con) as labelled:
         columns = labelled.rel.set_alias("k")
         present = _present(rows, columns, keys)
-        fields = list(shape.snapshots.columns)
-        wide = _scatter(rows, columns, keys, snapshots, fields, present)
+        levels = list(snapshots.index.names)
+        wide = _scatter(rows, columns, keys, snapshots, levels, present)
     return pd.DataFrame(
         wide, index=snapshots.index, columns=static_index[present - 1], copy=False
     )
@@ -745,7 +729,7 @@ def _scatter(
     columns: DuckDBPyRelation,
     keys: Sequence[str],
     snapshots: Index,
-    fields: Sequence[str],
+    levels: Sequence[str],
     present: np.ndarray,
 ) -> np.ndarray:
     """`rows` placed into a float array of a row per snapshot and a column per `present`, NaN where no row is.
@@ -753,7 +737,7 @@ def _scatter(
     The array is allocated first and the rows are scattered into it batch by
     batch, so it holds about the array and one batch, not every row's
     positions beside it. `rows` is aliased `r` and `columns` `k`, as in
-    `_present`, and a row's snapshot is matched by `fields`.
+    `_present`, and a row's snapshot is matched by `levels`.
     """
     slot = np.zeros(present.max(initial=0) + 1, dtype=np.int64)
     slot[present] = np.arange(len(present))
@@ -761,7 +745,7 @@ def _scatter(
     stamps = snapshots.rel.set_alias("s")
     placed = (
         rows.join(columns, ex_all(col("r", k) == col("k", k) for k in keys))
-        .join(stamps, ex_all(col("r", g) == col("s", g) for g in fields))
+        .join(stamps, ex_all(col("r", g) == col("s", g) for g in levels))
         .project(col("s", "_pos"), col("k", "_pos").alias("_col"), col("r", "value"))
     )
     for batch in placed.to_arrow_reader():
@@ -1310,7 +1294,7 @@ def _apply_network_attributes(n: pypsa.Network, attrs: dict[str, Any]) -> None:
 
 
 def _new_network(record: RecordLike, shape: NetworkShape) -> pypsa.Network:
-    """An empty network with the record's axes already established."""
+    """An empty network with the record's axes established, which `PyPSATool.plan` reads the plan's axes off."""
     import pypsa
 
     schema = record.schema
@@ -1372,8 +1356,42 @@ def _as_series(c: pypsa.Components, attr: str, wide: pd.DataFrame) -> pd.DataFra
     return wide.reindex(columns=c.static.index, fill_value=defaults.at[attr, "default"])
 
 
-def _add_shapes(n: pypsa.Network, record: RecordLike) -> None:
-    """Add a shape per value of each `shape_{type}` property (`_shape_properties`), named `"{component} {idx} {type}"`, its geometry in the network's CRS, in every scenario.
+def _imported(n: pypsa.Network, frame: pd.DataFrame, ctype: str) -> None:
+    """Import `frame` as `ctype`'s static frame of `n`, once.
+
+    A row named as one of PyPSA's standard types is left out, so the
+    library's values that `skeleton` placed stand.
+
+    Raises
+    ------
+    ValueError
+        If two rows of `frame` share a key, or `n` holds one of them already.
+
+    Notes
+    -----
+    - [building a plan step by step](https://energy-models.github.io/datarecord/reference/tools/#building-a-plan-step-by-step)
+    """
+    if frame.index.has_duplicates:
+        shared = frame.index[frame.index.duplicated()].unique().tolist()
+        msg = (
+            f"`add_static(n, {ctype!r})` finds {shared} in more than one row of "
+            f"`members`; give each member one row ({_STEPS})"
+        )
+        raise ValueError(msg)
+    c = n.c[ctype]
+    if c.standard_types is not None:
+        frame = frame[~frame.index.get_level_values(-1).isin(c.standard_types.index)]
+    if frame.index.isin(c.static.index).any():
+        msg = (
+            f"`add_static(n, {ctype!r})` adds members `n` holds already; "
+            f"add each type's statics to a network once ({_STEPS})"
+        )
+        raise ValueError(msg)
+    n._import_components_from_df(frame, ctype)
+
+
+def _shape_frame(record: RecordLike) -> pd.DataFrame | None:
+    """A shape per value of each `shape_{type}` property (`_shape_properties`), named `"{component} {idx} {type}"`, its geometry as WKT; `None` where there is none.
 
     Its `component` is its dimension's PyPSA type, an entity's `ctype`, or the
     name of a dimension shapes made.
@@ -1405,14 +1423,18 @@ def _add_shapes(n: pypsa.Network, record: RecordLike) -> None:
             )
         )
     if not shapes:
-        return
+        return None
     static = pd.concat(shapes, ignore_index=True)
     name = static["component"] + " " + static["idx"] + " " + static["type"]
-    static.index = pd.Index(name, name="name")
-    static["geometry"] = _from_wkt(static["geometry"], n.crs)
+    return static.set_axis(pd.Index(name, name="name"))
+
+
+def _add_shapes(n: pypsa.Network, shapes: pd.DataFrame) -> None:
+    """Add `shapes` (`_shape_frame`) to `n`, their geometry in the network's CRS, in every scenario."""
+    static = shapes.assign(geometry=_from_wkt(shapes["geometry"], n.crs))
     if n.has_scenarios:
         static = pd.concat(dict.fromkeys(n.scenarios, static), names=[SCENARIO])
-    n._import_components_from_df(static, _SHAPE)
+    _imported(n, static, _SHAPE)
 
 
 # -- results -----------------------------------------------------------------
@@ -2007,64 +2029,250 @@ def _shared_across_scenarios(rows: pd.DataFrame) -> pd.DataFrame:
 # -- the plan ---------------------------------------------------------------
 
 
-@dataclass(frozen=True, eq=False)
-class _ComponentPlan:
-    """One type's relations as `NetworkPlan.network` builds them.
+@dataclass(frozen=True, eq=False, repr=False)
+class ComponentPlan:
+    """One component type of a `NetworkPlan`: its members and the long rows of each PyPSA column read from an attribute.
 
-    No relation here reads a scratch table, which lives only inside a `with`
-    block of the build, so the plan stays valid while its record does.
+    Attributes
+    ----------
+    members
+        A row per member, in the order `NetworkPlan.network` adds them:
+        `entity`, the member's PyPSA name, `scenario` where the network is
+        stochastic, and the static columns under PyPSA's names, each port's
+        bus and per-port value among them (`bus0`, `efficiency2`).
+    attributes
+        PyPSA's column -> its long rows and their flags. A row carries
+        `entity`, `scenario` where the network is stochastic, a column per
+        level of `NetworkPlan.snapshots`, and `value`. A row NULL in every
+        level is the member's static value, which overrides a `members`
+        column of the name, and a row with every level set a value at its
+        snapshot.
+
+    Notes
+    -----
+    - [transforming a plan](https://energy-models.github.io/datarecord/reference/tools/#transforming-a-plan)
     """
 
-    #: The static frame's rows, a member each, with `_pos` and its connections' bus and per-port columns.
-    static: DuckDBPyRelation
-    #: The members' `entity` and `_pos`, read once, for joins of exact size.
     members: DuckDBPyRelation
-    #: PyPSA's column -> its attribute's long rows and their flags.
     attributes: Mapping[str, tuple[DuckDBPyRelation, Flags]]
-    #: PyPSA's column -> its attribute and port, `None` where it is over no `connection`.
-    columns: Mapping[str, tuple[str, int | None]]
+
+
+@dataclass(frozen=True)
+class _PlanForm:
+    """How `PyPSATool.plan` puts a record's relations in the form of a `ComponentPlan`.
+
+    No relation it makes reads a scratch table, which lives only inside a
+    `with` block of the build, so a plan stays valid while its record does.
+    """
+
+    schema: RecordSchema
+    con: DuckDBPyConnection
+    #: Each field of the record's snapshot label -> PyPSA's index level it is, and its type.
+    time: Mapping[str, tuple[str, DuckDBPyType]]
+    #: The network's scenarios and `_spos`, their position; `None` where it is deterministic.
+    scenarios: DuckDBPyRelation | None
 
     @classmethod
     def of(
-        cls,
+        cls, record: RecordLike, snapshots: pd.Index, scenarios: pd.Index | None
+    ) -> _PlanForm:
+        """The form of `record`'s network, whose snapshots and scenarios are given."""
+        axis = unpacked(record.schema, SNAPSHOT, record.dimensions[SNAPSHOT])
+        time = {
+            field: (level, dtype)
+            for field, level, dtype in zip(
+                axis.columns, snapshots.names, axis.types, strict=True
+            )
+        }
+        positioned = None
+        if scenarios is not None:
+            _dr_scenarios = pd.DataFrame(
+                {SCENARIO: scenarios, "_spos": np.arange(len(scenarios))}
+            )
+            positioned = record.con.from_df(_dr_scenarios)
+        return cls(record.schema, record.con, time, positioned)
+
+    @property
+    def keys(self) -> list[str]:
+        """A member's key: PyPSA carries `scenario` as a level of a stochastic network."""
+        return [ENTITY] if self.scenarios is None else [SCENARIO, ENTITY]
+
+    def component(
+        self,
         static: DuckDBPyRelation,
         attributes: Mapping[str, tuple[DuckDBPyRelation, Flags]],
-        columns: Mapping[str, tuple[str, int | None]],
-        con: DuckDBPyConnection,
-    ) -> _ComponentPlan:
-        """The plan of `static`'s members, read from it once."""
-        members = con.from_df(static.project(col(ENTITY), col("_pos")).df())
-        return cls(static, members, attributes, columns)
+    ) -> ComponentPlan:
+        """The plan of `static`'s members, in `_pos` order, and of the rows of `attributes` that name one of them."""
+        members = self._members(static)
+        keyed = self.con.from_df(members.project(*map(col, self.keys)).df())
+        return ComponentPlan(
+            members,
+            {
+                column: (self._rows(long, keyed), flags)
+                for column, (long, flags) in attributes.items()
+            },
+        )
+
+    def _members(self, static: DuckDBPyRelation) -> DuckDBPyRelation:
+        """`static` in `_pos` order without it, at each scenario in turn where stochastic, as PyPSA orders a static frame."""
+        if self.scenarios is None or SCENARIO in static.columns:
+            return static.order("_pos").project(star(exclude=["_pos"]))
+        at = static.set_alias("m").cross(self.scenarios.set_alias("sc"))
+        return at.order("_spos, _pos").project(
+            col(SCENARIO), *(col(c) for c in static.columns if c != "_pos")
+        )
+
+    def _rows(
+        self, long: DuckDBPyRelation, keyed: DuckDBPyRelation
+    ) -> DuckDBPyRelation:
+        """`long`'s rows of `keyed`'s members, keyed as a member, the snapshot label as PyPSA's levels.
+
+        A row over no `snapshot` is NULL in each level, and a row over no
+        `scenario` of a stochastic network is at each scenario. A level is read
+        off the label alone: an attribute may be over `period` itself.
+        """
+        rows = long
+        if self.scenarios is not None and SCENARIO not in rows.columns:
+            rows = _at_each_scenario(rows, self.scenarios)
+        multi = SNAPSHOT in self.schema.multi_dimensions
+        time = (
+            lit(None).cast(dtype).alias(level)
+            if SNAPSHOT not in rows.columns
+            else (col(SNAPSHOT)[field] if multi else col(SNAPSHOT)).alias(level)
+            for field, (level, dtype) in self.time.items()
+        )
+        shaped = rows.project(*map(col, self.keys), *time, col("value"))
+        on = ex_all(col("r", k) == col("m", k) for k in self.keys)
+        return shaped.set_alias("r").join(keyed.set_alias("m"), on, how="semi")
 
 
-def _levels(shape: NetworkShape) -> dict[str, str]:
-    """Each column of `shape.snapshots` -> the index level of PyPSA's that it is (`NetworkShape.snapshot_levels`)."""
-    return dict(
-        zip(shape.snapshots.columns, shape.snapshot_levels.columns, strict=True)
+def _snapshot_fields(schema: RecordSchema) -> list[str]:
+    """The fields of the record's snapshot label: its multi-dimension's, else `snapshot` alone."""
+    if SNAPSHOT in schema.multi_dimensions:
+        return list(schema.over(SNAPSHOT))
+    return [SNAPSHOT]
+
+
+def _column_attribute(
+    schema: RecordSchema, ctype: str, column: str
+) -> tuple[str, int | None]:
+    """The attribute and port `ctype`'s PyPSA `column` is read from, the port `None` where `schema` declares the attribute over no `connection`."""
+    if ctype in _AXIS_TYPES:
+        return column, None
+    at = _at_port(ctype, column)
+    if at is not None:
+        spec = schema.attributes.get(at[0])
+        if spec is not None and CONNECTION in spec.dims:
+            return at
+    return _INTERNAL_RESULTS.get(column, column), None
+
+
+def _declared_default(schema: RecordSchema, ctype: str, attr: str) -> bool:
+    """Whether `schema` declares a default of `attr` for `ctype`'s members."""
+    return (
+        attr in schema.attributes
+        and schema.default_for(attr, **{CTYPE: ctype}) is not None
     )
+
+
+def _quoted(names: Iterable[str]) -> str:
+    """`names` as a list of quoted SQL identifiers."""
+    return ", ".join(str(col(name)) for name in names)
+
+
+def _duplicated(members: DuckDBPyRelation, keys: Sequence[str]) -> set[str]:
+    """The names of `members` that more than one row holds at one key."""
+    by = _quoted(keys)
+    counted = members.aggregate(f"{by}, count(*) AS _rows", by)
+    held = counted.filter(col("_rows") > lit(1)).project(col(ENTITY))
+    return {name for (name,) in held.fetchall()}
+
+
+def _repeated(rows: DuckDBPyRelation, keys: Sequence[str]) -> bool:
+    """Whether two of `rows` share their `keys`, NULL matching NULL."""
+    by = _quoted(keys)
+    counted = rows.aggregate(f"{by}, count(*) AS _rows", by)
+    return bool(counted.filter(col("_rows") > lit(1)).limit(1).fetchall())
+
+
+def _unmatched(
+    rows: DuckDBPyRelation, members: DuckDBPyRelation, keys: Sequence[str]
+) -> bool:
+    """Whether one of `rows` names no member of `members` by `keys`."""
+    on = ex_all(col("r", k) == col("m", k) for k in keys)
+    alone = rows.set_alias("r").join(members.set_alias("m"), on, how="anti")
+    return bool(alone.limit(1).fetchall())
+
+
+def _names_no_bus(
+    members: DuckDBPyRelation, column: str, buses: ComponentPlan | None
+) -> bool:
+    """Whether a member's `column` names a bus that is no member of `buses`, PyPSA's `""` naming none."""
+    named = members.filter(col(column).isnotnull() & (col(column) != lit("")))
+    if buses is None:
+        return bool(named.limit(1).fetchall())
+    known = buses.members.project(col(ENTITY)).set_alias("b")
+    on = col("m", column) == col("b", ENTITY)
+    alone = named.set_alias("m").join(known, on, how="anti")
+    return bool(alone.limit(1).fetchall())
 
 
 @dataclass(frozen=True, eq=False, repr=False)
 class NetworkPlan:
-    """A record's network as `PyPSATool.plan` plans it: DuckDB relations on `con`, built on demand.
+    """A network as `PyPSATool.plan` plans it: small frames and DuckDB relations on `con`, built on demand.
 
-    It is valid while `con` is open. `network` builds it as `PyPSATool.build`
-    does, and the other members read it without building it.
+    A plan is a value: `dataclasses.replace` returns a changed one, and
+    `network` builds what a plan holds. It is valid while `con` is open.
+
+    Attributes
+    ----------
+    con
+        The record's connection, which every relation of the plan is on.
+    snapshots
+        PyPSA's snapshot weightings, indexed by the network's snapshots. The
+        index's level names, `snapshot`, or `period` and `timestep`, are the
+        snapshot columns of every attribute's rows.
+    periods
+        PyPSA's investment period weightings, indexed by `period`; `None`
+        where the network is single-period.
+    scenarios
+        Each scenario's weight, indexed by `scenario`; `None` where the
+        network is deterministic.
+    meta
+        The network's `attributes`, its `meta` and its `crs`.
+    shapes
+        The network's shapes, indexed by name, with `component`, `idx`,
+        `type` and `geometry` as WKT; `None` where it has none.
+    components
+        Each type with members, in the order `network` adds them: the types
+        the record holds as dimensions of their own, Bus first, then the
+        entity types.
 
     Notes
     -----
     - [planning a build](https://energy-models.github.io/datarecord/reference/tools/#planning-a-build)
+    - [transforming a plan](https://energy-models.github.io/datarecord/reference/tools/#transforming-a-plan)
     """
 
+    con: DuckDBPyConnection
+    snapshots: pd.DataFrame
+    periods: pd.DataFrame | None
+    scenarios: pd.Series | None
+    meta: Mapping[str, Any]
+    shapes: pd.DataFrame | None
+    components: Mapping[str, ComponentPlan]
+    #: The record planned from, kept for its relations' lifetime and read for its schema.
     _record: RecordLike
-    _shape: NetworkShape
-    #: Each type with members, in the order the network adds them.
-    _components: Mapping[str, _ComponentPlan]
 
     @property
-    def con(self) -> DuckDBPyConnection:
-        """The record's connection, which every relation of the plan is on."""
-        return self._record.con
+    def _keys(self) -> list[str]:
+        """A member's key: PyPSA carries `scenario` as a level of a stochastic network."""
+        return [ENTITY] if self.scenarios is None else [SCENARIO, ENTITY]
+
+    @property
+    def _levels(self) -> list[str]:
+        """The snapshot levels, the snapshot columns of an attribute's rows."""
+        return list(self.snapshots.index.names)
 
     @property
     def series_columns(self) -> dict[str, tuple[str, ...]]:
@@ -2078,24 +2286,32 @@ class NetworkPlan:
                 for column, (_, flags) in planned.attributes.items()
                 if SNAPSHOT in flags.varies
             )
-            for ctype, planned in self._components.items()
+            for ctype, planned in self.components.items()
         }
 
     @property
     def snapshot_keys(self) -> DuckDBPyRelation:
-        """The network's snapshots, a row each: `label`, the record's own, PyPSA's index levels, and `position`, from 0 in `n.snapshots`."""
+        """The plan's snapshots, a row each: `label`, PyPSA's index levels, and `position`, from 0 in `n.snapshots`.
+
+        `label` is the record's label of the snapshot at those levels, so a
+        snapshot the record lacks has one that no label of the record matches.
+        """
         schema = self._record.schema
-        frame = self._shape.snapshots
+        fields = _snapshot_fields(schema)
+        frame = self.snapshots.index.to_frame(index=False).set_axis(fields, axis=1)
         keyed = frame.assign(position=np.arange(len(frame)))
         rel = cast_declared(schema, self.con.from_df(keyed))
         label = (
-            packed(schema, SNAPSHOT, frame.columns, {})
+            packed(schema, SNAPSHOT, fields, {})
             if SNAPSHOT in schema.multi_dimensions
             else col(SNAPSHOT)
         )
         return rel.project(
             label.alias("label"),
-            *(col(f).alias(level) for f, level in _levels(self._shape).items()),
+            *(
+                col(f).alias(level)
+                for f, level in zip(fields, self._levels, strict=True)
+            ),
             col("position"),
         )
 
@@ -2111,36 +2327,38 @@ class NetworkPlan:
         KeyError
             If the plan holds no member of `ctype`.
         """
-        return self._components[ctype].columns
+        schema = self._record.schema
+        return {
+            column: _column_attribute(schema, ctype, column)
+            for column in self.components[ctype].attributes
+        }
 
     def series(self, ctype: str, column: str) -> DuckDBPyRelation:
         """The rows of `ctype`'s PyPSA `column` that `network` places in `c.dynamic[column]`.
 
         Columns `entity`, `scenario` where the network is stochastic, PyPSA's
-        index levels as `snapshot_keys` names them, and `value`. Only rows of
-        the type's members at the network's snapshots with a value: a member
-        without one takes its static value, and `network` leaves NaN at a
-        snapshot a member holding others lacks.
+        index levels, and `value`. Only rows of the type's members at the
+        plan's snapshots with a value: a member without one takes its static
+        value, and `network` leaves NaN at a snapshot a member holding others
+        lacks.
 
         Raises
         ------
         KeyError
             If the plan holds no member of `ctype`, or `ctype` no `column`.
         """
-        levels = _levels(self._shape)
-        rows = unpacked(self._record.schema, SNAPSHOT, self._timed(ctype, column))
-        members = self._components[ctype].members.set_alias("m")
-        stamps = self.snapshot_keys.set_alias("s")
-        held = rows.set_alias("r").join(
-            members, col("r", ENTITY) == col("m", ENTITY), how="semi"
+        keys, levels = self._keys, self._levels
+        on_member = ex_all(col("r", k) == col("m", k) for k in keys)
+        held = (
+            self._timed(ctype, column)
+            .set_alias("r")
+            .join(self._keyed(ctype).set_alias("m"), on_member, how="semi")
         )
-        at = ex_all(col("r", f) == col("s", level) for f, level in levels.items())
-        held = held.set_alias("r").join(stamps, at, how="semi")
-        return held.project(
-            *(col(k) for k in self._shape.index_names),
-            *(col(f).alias(level) for f, level in levels.items()),
-            col("value"),
+        at = ex_all(col("r", level) == col("s", level) for level in levels)
+        held = held.set_alias("r").join(
+            self.snapshot_keys.set_alias("s"), at, how="semi"
         )
+        return held.project(*map(col, keys), *map(col, levels), col("value"))
 
     def holders(self, ctype: str, column: str) -> pd.Index:
         """The members `series` holds rows of, in `c.static` order, by `(scenario, name)` where the network is stochastic.
@@ -2154,83 +2372,234 @@ class NetworkPlan:
         KeyError
             If the plan holds no member of `ctype`, or `ctype` no `column`.
         """
-        keys = self._shape.index_names
-        members = self._components[ctype].members.set_alias("m")
+        keys = self._keys
+        on = ex_all(col("h", k) == col("m", k) for k in keys)
         held = self.series(ctype, column).project(*map(col, keys)).distinct()
         frame = (
             held.set_alias("h")
-            .join(members, col("h", ENTITY) == col("m", ENTITY))
+            .join(self._keyed(ctype).set_alias("m"), on)
             .project(*(col("h", k) for k in keys), col("m", "_pos"))
             .df()
         )
         order = ["_pos"]
-        if self._shape.stochastic:
-            scenarios = self._shape.scenarios[SCENARIO].astype(str).tolist()
-            frame["_scenario"] = frame[SCENARIO].map(scenarios.index)
+        if self.scenarios is not None:
+            frame["_scenario"] = frame[SCENARIO].map(self.scenarios.index.get_loc)
             order.insert(0, "_scenario")
         held_keys = frame.sort_values(order)[keys].astype(object)
-        names = [*keys[:-1], "name"]
-        if self._shape.stochastic:
-            return pd.MultiIndex.from_frame(held_keys, names=names)
+        if self.scenarios is not None:
+            return pd.MultiIndex.from_frame(held_keys, names=[SCENARIO, "name"])
         return pd.Index(held_keys[ENTITY], name="name")
 
+    def verify(self, *, scan_series: bool = False) -> Requirements:
+        """What `network` needs of the plan and the plan lacks; falsy if it holds it.
+
+        Reports in `categories` a type PyPSA does not know, in `attributes` a
+        required PyPSA column of a type that neither `members` nor
+        `attributes` holds and the record declares no default of, in
+        `names` a member name two rows of `members` hold, and in `dangling`
+        a `bus*` column of `members` naming a bus that no member of `Bus` is.
+        With `scan_series`, which reads every row of every attribute, also
+        a column in `dangling` where a row names no member, and in
+        `unsupported_values` where two rows hold one coordinate.
+
+        Notes
+        -----
+        - [checking a plan](https://energy-models.github.io/datarecord/reference/tools/#checking-a-plan)
+        """
+        reports = (
+            self._verify_type(ctype, planned, scan_series)
+            for ctype, planned in self.components.items()
+        )
+        return reduce(operator.or_, reports, Requirements())
+
+    def _verify_type(
+        self, ctype: str, planned: ComponentPlan, scan_series: bool
+    ) -> Requirements:
+        """`verify` of one type."""
+        if ctype not in _known_types():
+            return Requirements(categories=frozenset({ctype}))
+        schema = self._record.schema
+        members = planned.members
+        held = {*members.columns, *planned.attributes}
+        missing = {
+            (ctype, attr)
+            for attr in _required_attributes(ctype)
+            if attr not in held and not _declared_default(schema, ctype, attr)
+        }
+        buses = self.components.get("Bus")
+        dangling = {
+            (ctype, column)
+            for column in members.columns
+            if _BUS_COLUMN.fullmatch(column) and _names_no_bus(members, column, buses)
+        }
+        repeated: set[tuple[str, str]] = set()
+        if scan_series:
+            keys = self._keys
+            for column, (rows, _) in planned.attributes.items():
+                if _unmatched(rows, members, keys):
+                    dangling.add((ctype, column))
+                if _repeated(rows, [*keys, *self._levels]):
+                    repeated.add((ctype, column))
+        return Requirements(
+            attributes=frozenset(missing),
+            names=frozenset(_duplicated(members, self._keys)),
+            dangling=frozenset(dangling),
+            unsupported_values=frozenset(repeated),
+        )
+
     def network(self, *, series: bool = True) -> pypsa.Network:
-        """The network `PyPSATool.build` returns, or without `series` the same with no series value: `dynamic` as PyPSA leaves it.
+        """The network the plan holds, or without `series` the same with no series value: `dynamic` as PyPSA leaves it.
+
+        `skeleton`, then `add_static` of each type of `components` and of the
+        shapes, then `add_series` of each of `series_columns`.
 
         Raises
         ------
         ValueError
-            If the record keeps scenarios weighing nothing in all.
+            As `add_static` raises.
+
+        Notes
+        -----
+        - [building a plan step by step](https://energy-models.github.io/datarecord/reference/tools/#building-a-plan-step-by-step)
         """
-        n = self._skeleton()
-        for ctype in self._order:
-            self._add_static(n, ctype)
+        n = self.skeleton()
+        for ctype in (*self.components, _SHAPE):
+            self.add_static(n, ctype)
         if series:
             for ctype, columns in self.series_columns.items():
                 for column in columns:
-                    self._add_series(n, ctype, column)
+                    self.add_series(n, ctype, column)
         return n
 
-    @property
-    def _order(self) -> tuple[str, ...]:
-        """The types `network` adds statics of, in order, shapes last."""
-        return (*self._components, _SHAPE)
+    def skeleton(self) -> pypsa.Network:
+        """A network with the plan's `meta`, snapshots, periods and scenarios, and no component but PyPSA's standard types: the first step of `network`."""
+        import pypsa
 
-    def _skeleton(self) -> pypsa.Network:
-        """A network with the record's axes, and no component but PyPSA's standard types."""
-        n = _new_network(self._record, self._shape)
+        n = pypsa.Network()
+        _apply_network_attributes(n, dict(self.meta["attributes"]))
+        n.meta = dict(self.meta["meta"])
+        if self.meta["crs"] is not None:
+            n.to_crs(self.meta["crs"])
+        n.set_snapshots(self.snapshots.index)
+        if self.periods is not None:
+            n.periods = self.periods.index
+            n.investment_period_weightings = self.periods
+        n.snapshot_weightings = self.snapshots
+        if self.scenarios is not None:
+            # Not `_scenarios_data`: `set_scenarios` gives the empty frames their `scenario` level.
+            n.set_scenarios(self.scenarios)
         _broadcast_standard_types(n)
         return n
 
-    def _add_static(self, n: pypsa.Network, ctype: str) -> None:
-        """Add `ctype`'s static frame to `n`, a SubNetwork with its `obj`, or the shapes."""
-        if ctype == _SHAPE:
-            _add_shapes(n, self._record)
-            return
-        planned = self._components[ctype]
-        with Index.of(n.scenarios, self.con) as scenarios:
-            frame = _assign_static(
-                planned.static, planned.attributes, self._shape, scenarios, self.con
+    def add_static(self, n: pypsa.Network, ctype: str) -> None:
+        """Add `ctype`'s static frame to `n`, a network `skeleton` made: a SubNetwork with its `obj`, and with `ctype` `"Shape"` the shapes.
+
+        Raises
+        ------
+        KeyError
+            If the plan holds no member of `ctype`, or a member at a scenario
+            the plan does not hold.
+        ValueError
+            If `ctype` is not Bus and `n` holds no bus where the plan has
+            some, if `n` holds one of `ctype`'s members already, or if two
+            rows of `members`, or two static rows of an attribute, share a
+            key.
+
+        Notes
+        -----
+        - [building a plan step by step](https://energy-models.github.io/datarecord/reference/tools/#building-a-plan-step-by-step)
+        """
+        if ctype != "Bus" and "Bus" in self.components and n.c.Bus.static.empty:
+            msg = (
+                f"`add_static(n, {ctype!r})` follows Bus's step and `n` holds no "
+                f"bus; run `add_static(n, 'Bus')` first ({_STEPS})"
             )
-        n._import_components_from_df(frame, ctype)
+            raise ValueError(msg)
+        if ctype == _SHAPE:
+            if self.shapes is not None:
+                _add_shapes(n, self.shapes)
+            return
+        planned = self.components[ctype]
+        scenarios = None if self.scenarios is None else self.scenarios.index
+        frame = _assign_static(
+            planned.members,
+            planned.attributes,
+            self._keys,
+            self._levels,
+            scenarios,
+            self.con,
+        )
+        if frame.index.has_duplicates:
+            self._refuse_repeated_statics(ctype)
+        _imported(n, frame, ctype)
         if ctype == "SubNetwork":
             _attach_sub_networks(n)
 
-    def _add_series(self, n: pypsa.Network, ctype: str, column: str) -> None:
-        """Add `ctype`'s series of `column` to `n`, which holds `ctype`'s static frame."""
+    def add_series(self, n: pypsa.Network, ctype: str, column: str) -> None:
+        """Add `ctype`'s series of `column` to `n`, which holds `ctype`'s static frame.
+
+        Raises
+        ------
+        KeyError
+            If the plan holds no member of `ctype`, or `ctype` no `column`.
+        ValueError
+            If `n` holds no member of `ctype`, or a series of `column` already.
+
+        Notes
+        -----
+        - [building a plan step by step](https://energy-models.github.io/datarecord/reference/tools/#building-a-plan-step-by-step)
+        """
         c = n.c[ctype]
+        if c.static.empty:
+            msg = (
+                f"`add_series(n, {ctype!r}, {column!r})` places values by the "
+                f"members of {ctype} in `n`, which holds none; run "
+                f"`add_static(n, {ctype!r})` first ({_STEPS})"
+            )
+            raise ValueError(msg)
+        if column in c.dynamic and not c.dynamic[column].columns.empty:
+            msg = (
+                f"`add_series(n, {ctype!r}, {column!r})` adds a series `n` holds "
+                f"already; add each column's series to a network once ({_STEPS})"
+            )
+            raise ValueError(msg)
         rows = self._timed(ctype, column)
-        with Index.of(n.snapshots, self.con, self._shape.snapshots) as snapshots:
-            wide = _series_frame(rows, self._shape, snapshots, c.static.index, self.con)
+        with Index.of(n.snapshots, self.con) as snapshots:
+            wide = _series_frame(rows, self._keys, snapshots, c.static.index, self.con)
         if wide.columns.empty:
             n._import_series_from_df(wide, ctype, column)
         else:
             c.dynamic[column] = _as_series(c, column, wide)
 
+    def _refuse_repeated_statics(self, ctype: str) -> None:
+        """Raise where two static rows of one of `ctype`'s attributes hold one member, as the static frame's left join repeats that member."""
+        untimed = _untimed_rows(self._levels)
+        repeated = sorted(
+            column
+            for column, (long, _) in self.components[ctype].attributes.items()
+            if _repeated(long.filter(untimed), self._keys)
+        )
+        if repeated:
+            msg = (
+                f"`add_static(n, {ctype!r})` finds two static rows of {repeated} "
+                f"at one member; give each member one static row ({_STEPS})"
+            )
+            raise ValueError(msg)
+
     def _timed(self, ctype: str, column: str) -> DuckDBPyRelation:
-        """The rows of `ctype`'s `column` at a snapshot and with a value, any type's and snapshot's."""
-        long, _ = self._components[ctype].attributes[column]
-        return long.filter(col(SNAPSHOT).isnotnull() & col("value").isnotnull())
+        """The rows of `ctype`'s `column` at a snapshot and with a value.
+
+        `IS NOT NULL` on each level, not a negated `_untimed_rows`, which DuckDB
+        estimates at a fifth of the rows rather than by the column's NULLs.
+        """
+        long, _ = self.components[ctype].attributes[column]
+        timed = ex_all(col(level).isnotnull() for level in self._levels)
+        return long.filter(timed & col("value").isnotnull())
+
+    def _keyed(self, ctype: str) -> DuckDBPyRelation:
+        """`ctype`'s member keys and `_pos`, read once, for joins of exact size."""
+        members = self.components[ctype].members
+        return self.con.from_df(members.project(*map(col, self._keys), _POS).df())
 
 
 # -- the tool ---------------------------------------------------------------
@@ -2244,9 +2613,7 @@ class PyPSATool(Tool):
 
     def component_types(self) -> frozenset[str]:
         """The component types PyPSA's type registry knows."""
-        from pypsa.components.types import all_components
-
-        return frozenset(c.name for c in all_components.values())
+        return _known_types()
 
     def requires(self, record: RecordLike) -> Requirements:
         """PyPSA's axes, the record's component types PyPSA knows, and their required attributes by source."""
@@ -2410,9 +2777,10 @@ class PyPSATool(Tool):
         ------
         ValueError
             If `record` is a selection squeezing a dimension but `period`,
-            `scenario` or a dimension of its own, or holding no snapshot, or if
-            an attribute's rows name several labels of a dimension PyPSA holds
-            it without (`_unheld`).
+            `scenario` or a dimension of its own, or holding no snapshot, or
+            keeping scenarios weighing nothing in all, or if an attribute's
+            rows name several labels of a dimension PyPSA holds it without
+            (`_unheld`).
         UnsupportedRecordError
             If `verify` reports anything missing, a dimension of the record's own included.
 
@@ -2438,19 +2806,37 @@ class PyPSATool(Tool):
             raise UnsupportedRecordError(self.name, missing)
 
         shape = NetworkShape(record.schema, record.dimensions)
+        axes = _new_network(record, shape)
+        scenarios = axes.scenario_weightings["weight"] if shape.stochastic else None
+        form = _PlanForm.of(
+            record, axes.snapshots, None if scenarios is None else scenarios.index
+        )
         settled = _one_labelled(record)
         if shape.stochastic:
             settled[SCENARIO] = record.dimensions[SCENARIO]
         planned = {
-            ctype: self._plan_labels(record, ctype, flagged, settled)
+            ctype: self._plan_labels(record, ctype, flagged, settled, form)
             for ctype in _AXIS_TYPES
         }
         for ctype, members in read.items():
             planned[ctype] = self._plan_members(
-                record, ctype, members, flagged, settled, shape
+                record, ctype, members, flagged, settled, form
             )
-        components = {c: p for c, p in planned.items() if p is not None}
-        return NetworkPlan(record, shape, components)
+        meta = record.schema.meta
+        return NetworkPlan(
+            con=record.con,
+            snapshots=axes.snapshot_weightings,
+            periods=axes.investment_period_weightings if shape.multiperiod else None,
+            scenarios=scenarios,
+            meta={
+                "attributes": meta.get("attributes") or {},
+                "meta": meta.get("meta") or {},
+                "crs": meta.get("crs"),
+            },
+            shapes=_shape_frame(record),
+            components={c: p for c, p in planned.items() if p is not None},
+            _record=record,
+        )
 
     def _plan_labels(
         self,
@@ -2458,7 +2844,8 @@ class PyPSATool(Tool):
         ctype: str,
         flagged: dict[str, Flags],
         settled: Mapping[str, DuckDBPyRelation],
-    ) -> _ComponentPlan | None:
+        form: _PlanForm,
+    ) -> ComponentPlan | None:
         """An `_AXIS_TYPES` type's plan: its dimension's labels with their properties, defaults applied, and the attributes over it, settled over its labels and `settled`; `None` where it has no label."""
         dim = _AXIS_TYPES[ctype]
         frame = record.properties.get(dim)
@@ -2483,8 +2870,7 @@ class PyPSATool(Tool):
             for attr, spec in schema.attributes.items()
             if attr in flagged and dim in spec.dims
         }
-        columns = {attr: (attr, None) for attr in attributes}
-        return _ComponentPlan.of(static, attributes, columns, record.con)
+        return form.component(static, attributes)
 
     def _plan_members(
         self,
@@ -2493,8 +2879,8 @@ class PyPSATool(Tool):
         read: _TypeMembers,
         flagged: dict[str, Flags],
         settled: Mapping[str, DuckDBPyRelation],
-        shape: NetworkShape,
-    ) -> _ComponentPlan | None:
+        form: _PlanForm,
+    ) -> ComponentPlan | None:
         """An entity type's plan: its members with the buses and per-port columns of their connections, and the attributes it takes, settled over them and `settled`; `None` where the record has no `ctype` property."""
         static = read.members
         if static is None:
@@ -2505,14 +2891,13 @@ class PyPSATool(Tool):
         tuples = record.dimensions.get(CONNECTION)
         if tuples is not None:
             labels[CONNECTION] = _tuples_of(tuples, static)
-        if not shape.stochastic and SCENARIO in static.columns:
+        if form.scenarios is None and SCENARIO in static.columns:
             static = static.project(star(exclude=[SCENARIO]))
         static = static.project(star(), _POS)
         static = _collapse_connections(static, read.connections, ctype, con)
         over_entity = [a for a in schema.attributes if schema.addresses(a, ENTITY)]
         carried = _taken(schema, ctype, over_entity)
         attributes: dict[str, tuple[DuckDBPyRelation, Flags]] = {}
-        columns: dict[str, tuple[str, int | None]] = {}
         for attr in carried:
             if attr not in flagged:
                 continue
@@ -2527,10 +2912,9 @@ class PyPSATool(Tool):
                 ports = _port_columns(long, attr, read.connections, ctype, con)
             else:
                 ports = {_INTERNAL_COLUMNS.get(attr, attr): (None, long)}
-            for column, (port, rows) in ports.items():
+            for column, (_, rows) in ports.items():
                 attributes[column] = (rows, flags)
-                columns[column] = (attr, port)
-        return _ComponentPlan.of(static, attributes, columns, con)
+        return form.component(static, attributes)
 
     def attribute_of(self, ctype: str, column: str) -> tuple[str, int | None]:
         """The attribute that PyPSA's `column` of `ctype` is written as, with its port, or `None` where PyPSA's registry holds it at no port.
@@ -4424,6 +4808,14 @@ class _StackedSource:
     @cached_property
     def _fold(self) -> Fold:
         return Fold.as_one_layer(self)
+
+
+@cache
+def _known_types() -> frozenset[str]:
+    """The component types PyPSA's type registry knows."""
+    from pypsa.components.types import all_components
+
+    return frozenset(c.name for c in all_components.values())
 
 
 def _required_attributes(ctype: str) -> frozenset[str]:

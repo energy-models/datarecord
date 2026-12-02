@@ -19,6 +19,13 @@ All notable changes to datarecord are documented here. The format follows
   without building it. `PyPSACollection.plans` returns a plan per member, and
   `PyPSA.attribute_of` and `PyPSA.column_of` map a PyPSA column to its
   attribute and port and back. `build` is `plan(record).network()`.
+- A `NetworkPlan` is a value you change with `dataclasses.replace`: its
+  `snapshots`, `periods`, `scenarios`, `meta`, `shapes` and `components`, a
+  `ComponentPlan` of members and attribute rows per type, are public, and
+  `network()` builds whatever the plan holds. `skeleton`, `add_static` and
+  `add_series` build one part of the network alone. `verify` reports what a
+  changed plan lacks: a `bus*` column naming no member of `Bus` in the new
+  `Requirements.dangling`, and a member name on two rows in `names`.
 
 ### Fixed
 

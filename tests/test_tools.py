@@ -10,6 +10,7 @@ Notes
 """
 
 import json
+import re
 import shutil
 from dataclasses import replace
 from pathlib import Path
@@ -25,9 +26,11 @@ from duckdb import DuckDBPyRelation
 
 from datarecord import Revision, Workspace
 from datarecord.schema.specs import Dimension, PropertySpec
-from datarecord.tools.base import Schema, UnsupportedRecordError
+from datarecord.tools.base import Requirements, Schema, UnsupportedRecordError
 from datarecord.tools.pypsa import (
     CTYPE,
+    ComponentPlan,
+    NetworkPlan,
     PyPSA,
     PyPSACollection,
     _colliding_names,
@@ -4164,6 +4167,77 @@ def _partly_held(store) -> Revision:
     return layer.commit()
 
 
+def _regrouped(
+    con, rows: DuckDBPyRelation, groups: pd.Series, levels: list[str]
+) -> DuckDBPyRelation:
+    """`rows` of members outside `groups` as they are, and those of each group's members averaged under its name, or the first where not a float, fetched once."""
+    _groups = con.from_df(groups.rename("grp").rename_axis("entity").reset_index())
+    _rows = rows
+    by = ", ".join(levels)
+    how = "avg" if _rows.types[-1] == duckdb.sqltypes.DOUBLE else "first"
+    merged = (
+        f"SELECT grp AS entity, {by}, {how}(value) AS value "
+        f"FROM _rows JOIN _groups USING (entity) GROUP BY grp, {by}"
+    )
+    alone = "SELECT * FROM _rows ANTI JOIN _groups USING (entity)"
+    return _fetched(con, con.sql(f"{alone} UNION ALL {merged}"))
+
+
+def _merged(
+    plan: NetworkPlan, buses: dict[str, str], generators: dict[str, str]
+) -> NetworkPlan:
+    """`plan` with `buses` and `generators` merged into the members they map to, at every other snapshot weighing twice, without its SubNetworks.
+
+    Merged statics come from `con.from_df`, and each attribute keeps the rows of
+    the members it does not merge.
+    """
+    con = plan.con
+    groups = {"Bus": buses, "Generator": generators}
+    components = {}
+    for ctype, planned in plan.components.items():
+        if ctype == "SubNetwork":
+            continue
+        grouped = pd.Series(groups.get(ctype, {}), dtype=object)
+        frame = planned.members.df()
+        frame["entity"] = frame["entity"].replace(groups.get(ctype, {}))
+        on_buses = [c for c in frame if re.fullmatch(r"bus\d*", c)]
+        frame[on_buses] = frame[on_buses].replace(buses)
+        attributes = {
+            column: (_regrouped(con, rows, grouped, plan.snapshots.index.names), f)
+            for column, (rows, f) in planned.attributes.items()
+        }
+        components[ctype] = ComponentPlan(
+            con.from_df(frame.drop_duplicates("entity")), attributes
+        )
+    snapshots = plan.snapshots.iloc[::2] * 2
+    return replace(plan, snapshots=snapshots, components=components)
+
+
+def _changed(plan: NetworkPlan, ctype: str, **changes) -> NetworkPlan:
+    """`plan` with `ctype`'s plan given `changes`."""
+    planned = replace(plan.components[ctype], **changes)
+    return replace(plan, components={**plan.components, ctype: planned})
+
+
+def _fetched(con, rel: DuckDBPyRelation) -> DuckDBPyRelation:
+    """`rel`'s rows, fetched once."""
+    return con.from_arrow(rel.to_arrow_table())
+
+
+def _with_rows(plan: NetworkPlan, ctype: str, column: str, sql: str) -> NetworkPlan:
+    """`plan` with the rows of `ctype`'s `column` and those `sql` selects from them as `_rows`."""
+    _rows, flags = plan.components[ctype].attributes[column]
+    rows = _rows.union(_fetched(plan.con, plan.con.sql(sql)))
+    attributes = {**plan.components[ctype].attributes, column: (rows, flags)}
+    return _changed(plan, ctype, attributes=attributes)
+
+
+def _with_members(plan: NetworkPlan, ctype: str, sql: str) -> NetworkPlan:
+    """`plan` with `ctype`'s members those `sql` selects from them as `_members`."""
+    _members = plan.components[ctype].members
+    return _changed(plan, ctype, members=_fetched(plan.con, plan.con.sql(sql)))
+
+
 @pytest.fixture(scope="module")
 def stochastic_revision(module_store, ac_dc):
     """`ac_dc` over two weighted scenarios, exported once for the module."""
@@ -4458,11 +4532,12 @@ class TestNetworkPlan:
 
     @pytest.mark.parametrize("stochastic", [False, True], ids=["single", "stochastic"])
     def test_typed_lines_plan_their_statics(self, store, stochastic):
-        """A record's own line type and the lines typed by it and by the library come through, the library in every scenario."""
+        """A record's own line type and the lines typed by it and by the library come through, the library in every scenario, and a planned type of a library name leaves the library's values."""
         n = pypsa.Network()
         n.set_snapshots(pd.date_range("2030-01-01", periods=2, freq="h"))
         n.add("Bus", ["a", "b"], v_nom=380.0)
         standard = "Al/St 240/40 2-bundle 220.0"
+        library = n.c.LineType.static.at[standard, "r_per_length"]
         n.add(
             "LineType",
             "own type",
@@ -4481,6 +4556,15 @@ class TestNetworkPlan:
             standard,
             "own type",
         ]
+        named = _with_members(
+            PyPSA.plan(record),
+            "LineType",
+            f"FROM _members UNION ALL "
+            f"SELECT * REPLACE ('{standard}' AS entity) FROM _members",
+        )
+        types = named.network(series=False).c.LineType.static
+        at_standard = types.index.get_level_values(-1) == standard
+        assert (types.loc[at_standard, "r_per_length"] == library).all()
 
     @pytest.mark.parametrize(
         ("selected", "period"), [({}, 2040.0), ({"period": 2040}, np.nan)]
@@ -4578,10 +4662,10 @@ class TestNetworkPlan:
     def test_each_step_builds_its_part_alone(self, single_revision, built):
         """The skeleton, Bus and one type's static and series build what `build` builds of them."""
         plan = PyPSA.plan(single_revision.record)
-        n = plan._skeleton()
+        n = plan.skeleton()
         for ctype in ("Bus", "Generator"):
-            plan._add_static(n, ctype)
-        plan._add_series(n, "Generator", "p_max_pu")
+            plan.add_static(n, ctype)
+        plan.add_series(n, "Generator", "p_max_pu")
 
         for ctype in ("Bus", "Generator"):
             pd.testing.assert_frame_equal(n.c[ctype].static, built.c[ctype].static)
@@ -4589,3 +4673,209 @@ class TestNetworkPlan:
             n.c.Generator.dynamic["p_max_pu"], built.c.Generator.dynamic["p_max_pu"]
         )
         assert n.c.Line.static.empty, "no other type"
+
+    @pytest.mark.parametrize(
+        ("steps", "match"),
+        [
+            ([("Generator",)], r"run `add_static\(n, 'Bus'\)` first"),
+            ([("Bus",), ("Generator", "p_max_pu")], "which holds none"),
+            ([("Bus",), ("Bus",)], "members `n` holds already"),
+            (
+                [("Bus",), ("Generator",), *[("Generator", "p_max_pu")] * 2],
+                "a series `n` holds already",
+            ),
+        ],
+        ids=[
+            "static before Bus",
+            "series before static",
+            "static twice",
+            "series twice",
+        ],
+    )
+    def test_a_step_out_of_order_is_refused(self, single_revision, steps, match):
+        """Bus first, a type's static before its series, and each step once."""
+        plan = PyPSA.plan(single_revision.record)
+        n = plan.skeleton()
+        *before, last = steps
+        for step in before:
+            (plan.add_static if len(step) == 1 else plan.add_series)(n, *step)
+
+        with pytest.raises(ValueError, match=match):
+            (plan.add_static if len(last) == 1 else plan.add_series)(n, *last)
+
+    @pytest.mark.parametrize(
+        ("changed", "match"),
+        [
+            (
+                lambda p: _with_members(
+                    p,
+                    "Generator",
+                    "FROM _members UNION ALL FROM _members WHERE entity = 'Norway Gas'",
+                ),
+                r"\['Norway Gas'\] in more than one row of `members`",
+            ),
+            (
+                lambda p: _with_rows(
+                    p, "Generator", "p_nom", "FROM _rows WHERE entity = 'Norway Gas'"
+                ),
+                r"two static rows of \['p_nom'\] at one member",
+            ),
+        ],
+        ids=["member", "static row"],
+    )
+    def test_two_rows_at_one_member_are_refused(self, single_revision, changed, match):
+        """`network` refuses a member that two rows of `members` hold, or two static rows of an attribute, naming where the second row is."""
+        plan = changed(PyPSA.plan(single_revision.record))
+
+        with pytest.raises(ValueError, match=match):
+            plan.network(series=False)
+
+    def test_a_transformed_plan_builds_the_merged_network(self, results):
+        """Buses and generators merged under new names, bus columns rewritten, SubNetworks gone and every other snapshot kept, weighing twice."""
+        plan = PyPSA.plan(results.record)
+        original = plan.network()
+        assert "SubNetwork" in plan.components
+        merged = _merged(
+            plan,
+            buses={"London": "UK", "Manchester": "UK"},
+            generators={"Manchester Wind": "wind", "Norway Wind": "wind"},
+        )
+        n = merged.network()
+
+        kept = original.snapshots[::2]
+        pd.testing.assert_index_equal(n.snapshots, kept)
+        pd.testing.assert_frame_equal(
+            n.snapshot_weightings, original.snapshot_weightings.loc[kept] * 2
+        )
+        assert n.c.SubNetwork.static.empty
+        assert not merged.verify(scan_series=True), "the merge left no fault"
+        buses = n.c.Bus.static.index
+        assert {"UK"} <= set(buses) and not {"London", "Manchester"} & set(buses)
+        for c in n.components:
+            for column in c.static.columns[c.static.columns.str.fullmatch(r"bus\d*")]:
+                assert c.static[column].isin([*buses, ""]).all(), (c.name, column)
+        generators = original.c.Generator.static.index.drop("Norway Wind")
+        assert n.c.Generator.static.index.tolist() == [
+            "wind" if g == "Manchester Wind" else g for g in generators
+        ], "members keep the order the plan gives them"
+        wind = ["Manchester Wind", "Norway Wind"]
+        expected = original.c.Generator.dynamic["p_max_pu"].loc[kept]
+        pd.testing.assert_series_equal(
+            n.c.Generator.dynamic["p_max_pu"]["wind"],
+            expected[wind].mean(axis=1),
+            check_names=False,
+            check_freq=False,
+        )
+        pd.testing.assert_series_equal(
+            n.c.Generator.dynamic["p_max_pu"]["Frankfurt Wind"],
+            expected["Frankfurt Wind"],
+            check_freq=False,
+        )
+        assert n.c.Generator.static.at["wind", "p_nom"] == pytest.approx(
+            original.c.Generator.static.loc[wind, "p_nom"].mean()
+        )
+        labels = results.record.dimensions["snapshot"].set_alias("d")
+        joined = merged.snapshot_keys.set_alias("k").join(
+            labels, "k.label = d.snapshot"
+        )
+        assert len(joined) == len(kept), "a kept snapshot keeps the record's label"
+
+    @pytest.mark.parametrize(
+        ("changed", "scan_series", "expected"),
+        [
+            (
+                lambda p: _with_members(
+                    p,
+                    "Generator",
+                    "SELECT * REPLACE (CASE WHEN entity = 'Norway Gas' "
+                    "THEN 'nowhere' ELSE bus END AS bus) FROM _members",
+                ),
+                False,
+                Requirements(dangling=frozenset({("Generator", "bus")})),
+            ),
+            (
+                lambda p: _with_members(
+                    p, "Line", "SELECT * EXCLUDE (bus1) FROM _members"
+                ),
+                False,
+                Requirements(attributes=frozenset({("Line", "bus1")})),
+            ),
+            (
+                lambda p: _with_members(
+                    p,
+                    "Generator",
+                    "FROM _members UNION ALL FROM _members WHERE entity = 'Norway Gas'",
+                ),
+                False,
+                Requirements(names=frozenset({"Norway Gas"})),
+            ),
+            (
+                lambda p: replace(
+                    p, components={**p.components, "Widget": p.components["Load"]}
+                ),
+                False,
+                Requirements(categories=frozenset({"Widget"})),
+            ),
+            (
+                lambda p: _with_rows(
+                    p,
+                    "Generator",
+                    "p_max_pu",
+                    "SELECT 'ghost' AS entity, snapshot, value FROM _rows LIMIT 1",
+                ),
+                True,
+                Requirements(dangling=frozenset({("Generator", "p_max_pu")})),
+            ),
+            (
+                lambda p: _with_rows(p, "Generator", "p_max_pu", "FROM _rows LIMIT 1"),
+                True,
+                Requirements(unsupported_values=frozenset({("Generator", "p_max_pu")})),
+            ),
+        ],
+        ids=[
+            "dangling bus",
+            "missing required",
+            "duplicate member",
+            "unknown type",
+            "row of no member",
+            "duplicated coordinate",
+        ],
+    )
+    def test_verify_reports_what_a_transformed_plan_lacks(
+        self, single_revision, changed, scan_series, expected
+    ):
+        """Each fault in its own field; one found by scanning rows only when asked to."""
+        plan = changed(PyPSA.plan(single_revision.record))
+
+        assert plan.verify(scan_series=scan_series) == expected
+        if scan_series:
+            assert not plan.verify(), "rows are scanned only when asked to"
+
+    @pytest.mark.parametrize("scan_series", [False, True], ids=["members", "rows"])
+    def test_a_records_plan_verifies(self, planned, scan_series):
+        """A plan of a record `PyPSA.verify` accepts holds what `network` needs."""
+        assert not PyPSA.verify(planned)
+        assert not PyPSA.plan(planned).verify(scan_series=scan_series)
+
+    def test_a_transformed_plans_network_writes_its_results_back(self, store, ac_dc):
+        """`to_datarecord(..., results_only=True)` takes a merged network whose members carry a representative's name, at a subset of the record's snapshots."""
+        root = export_network(ac_dc, store)
+        plan = _merged(
+            PyPSA.plan(root.record),
+            buses={},
+            generators={
+                "Manchester Wind": "Manchester Wind",
+                "Norway Wind": "Manchester Wind",
+            },
+        )
+        n = _solve(plan.network())
+
+        got = PyPSA.build(_results_over(root, n).record)
+
+        dispatch = n.c.Generator.dynamic["p"]
+        pd.testing.assert_frame_equal(
+            got.c.Generator.dynamic["p"].loc[n.snapshots, dispatch.columns],
+            dispatch,
+            check_names=False,
+            check_freq=False,
+        )
