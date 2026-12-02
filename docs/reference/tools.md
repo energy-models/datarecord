@@ -60,7 +60,8 @@ It raises `ValueError` where `results_only` comes without `base`.
 | `unsupported_partial`    | dimensions in `partial` the framework cannot take                                                                       |
 | `unsupported_dimensions` | dimensions the record declares that the framework's model has no place for                                              |
 | `unsupported_values`     | `(category, attribute)` pairs stored as a curve, or varying along a dimension the framework holds the attribute without |
-| `names`                  | labels that two of the framework's categories share                                                                     |
+| `names`                  | labels claimed more than once: by two of the framework's categories, or by two members of one category of a plan        |
+| `dangling`               | `(category, attribute)` pairs whose value or rows name a label the record or plan lacks                                 |
 | `ignored`                | `(category, attribute)` pairs that the record stores and the category does not take                                     |
 
 A `Requirements` is truthy when any field but `ignored` has an entry.
@@ -289,25 +290,38 @@ Over fewer periods, it raises where `build_year` or `lifetime` varies along a di
 
 ### Planning a build
 
-A plan is a network that is planned as DuckDB relations on the record's connection and not yet built.
+A plan is a network held as small frames and DuckDB relations on the record's connection, not yet built.
 `PyPSA.plan(record)` returns a `NetworkPlan`, and `PyPSA.build(record)` is `PyPSA.plan(record).network()`.
 `plan` takes a selection as `build` does, and raises what `build` raises before it adds a component.
 `PyPSACollection.plans(record)` returns one plan per member, as a `pandas.Series` indexed as the collection.
 
-| Member                   | What it is                                                                                                      |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------- |
-| `network(series=False)`  | The network `build` returns, without any series value                                                           |
-| `series_columns`         | Each type's PyPSA columns that vary over `snapshot`, outputs among them                                         |
-| `series(ctype, column)`  | The rows `build` places in `c.dynamic[column]`: `entity`, `scenario` where stochastic, the snapshot and `value` |
-| `holders(ctype, column)` | The members `series` has rows of, in `c.static` order                                                           |
-| `snapshot_keys`          | A row per snapshot: the record's `label`, PyPSA's index levels and `position` in `n.snapshots`, from 0          |
-| `columns(ctype)`         | Each PyPSA column the plan reads from an attribute, with that attribute and its port                            |
-| `con`                    | The record's connection                                                                                         |
+| Field        | What it is                                                                                               |
+| ------------ | -------------------------------------------------------------------------------------------------------- |
+| `con`        | The record's connection, which every relation of the plan is on                                          |
+| `snapshots`  | PyPSA's snapshot weightings, indexed by the network's snapshots                                          |
+| `periods`    | PyPSA's investment period weightings, indexed by `period`; `None` on a single-period network             |
+| `scenarios`  | Each scenario's weight, indexed by `scenario`; `None` on a deterministic network                         |
+| `meta`       | The network's `attributes`, `meta` and `crs`                                                             |
+| `shapes`     | The shapes, indexed by name, with `component`, `idx`, `type` and `geometry` as WKT; `None` where none is |
+| `components` | A `ComponentPlan` of each type with members, in the order `network` adds them                            |
+
+`plan` reads every field but `components` when it runs, as `build` sets them on the network.
+The index of `snapshots` has the levels of PyPSA's snapshots: `snapshot`, or `period` and `timestep` on a multi-period network.
+A selection of one period gives `snapshot`.
+
+| Member                      | What it is                                                                                                      |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `network(series=False)`     | The network `build` returns, without any series value                                                           |
+| `series_columns`            | Each type's PyPSA columns that vary over `snapshot`, outputs among them                                         |
+| `series(ctype, column)`     | The rows `build` places in `c.dynamic[column]`: `entity`, `scenario` where stochastic, the snapshot and `value` |
+| `holders(ctype, column)`    | The members `series` has rows of, in `c.static` order                                                           |
+| `snapshot_keys`             | A row per snapshot: the record's `label`, PyPSA's index levels and `position` in `n.snapshots`, from 0          |
+| `columns(ctype)`            | Each PyPSA column the plan reads from an attribute, with that attribute and its port                            |
+| `verify(scan_series=False)` | What `network` needs and the plan lacks ([checking a plan](#checking-a-plan))                                   |
 
 `series` takes PyPSA's column, so `series("Link", "efficiency2")` returns the Link's `efficiency` at port 2.
-Its snapshot columns are PyPSA's index levels: `snapshot`, or `period` and `timestep` on a multi-period network.
-A selection of one period gives `snapshot`, which `snapshot_keys` joins to the record's own label.
-`series` contains only rows of the type's members at the network's snapshots, with a value.
+Its snapshot columns are the levels of `snapshots`, which `snapshot_keys` joins to the record's own label.
+`series` contains only rows of the type's members at the plan's snapshots, with a value.
 A member with no such row keeps its static value, which `network(series=False)` has.
 Where a member has rows at some snapshots only, `build` leaves NaN at the others.
 `holders` is `c.dynamic[column].columns`, except for a column PyPSA keeps no static value of, such as an output.
@@ -325,6 +339,89 @@ A Link's `p` is `("p_internal", None)`, as [results on connections](#results-on-
 A plan is valid while the record's connection is open.
 `series` and `snapshot_keys` are lazy relations, which you can join to your own tables on `con`.
 `to_datarecord(n, con, results_only=True, base=record)` takes a network that `network()` built, as it takes one `build` built.
+
+### Transforming a plan
+
+`NetworkPlan` and `ComponentPlan` are frozen dataclasses.
+`dataclasses.replace` returns a changed plan, and `network()` builds whatever the plan holds, so only the changed network is ever materialised:
+
+```python
+from dataclasses import replace
+
+plan = PyPSA.plan(record)
+coarse = replace(plan, snapshots=plan.snapshots.iloc[::2] * 2)
+n = coarse.network()  # every other snapshot, each weighing twice
+```
+
+A `ComponentPlan` holds a type's `members` and `attributes`, which `network` reads as follows.
+
+- `members` has a row per member: `entity`, the member's PyPSA name, `scenario` where the network is stochastic, and the static columns under PyPSA's names, each port's bus and per-port value among them (`bus0`, `efficiency2`).
+  `network` adds the members in row order.
+- `attributes` maps a PyPSA column to its long rows and their [flags](record.md#flags).
+  A row has `entity`, `scenario` where stochastic, a column per level of `snapshots`, and `value`.
+  A row NULL in every level is the member's static value, and overrides a `members` column of the same name.
+  A row with every level set is the value at its snapshot.
+- `network` ignores a row that names no member or no snapshot of the plan, so the rows at the snapshots `coarse` drops above go unread.
+  A coordinate takes one row.
+- Of the flags, `network` reads only whether `snapshot` is in `varies` and in `broadcast`.
+  `Flags(frozenset({"entity", "snapshot"}), frozenset({"snapshot"}))` suits any column, at the cost of one more scan.
+
+A plan of a record holds only rows of the type's members, at most one per coordinate.
+`components` starts with Bus, then the other types the record holds as dimensions of their own, then the entity types.
+A bus merge replaces `components["Bus"]` and rewrites the `bus*` columns of every other type's `members`, a GlobalConstraint's `bus` among them.
+It also drops `components["SubNetwork"]`, whose members name the buses before the merge.
+`network` builds a plan without SubNetworks.
+
+To merge members of a type, hand back their merged statics as `members` from `con.from_df`.
+The rows of each attribute are then the plan's own rows of the members you keep, by an anti-join on your group map, `UNION ALL` the merged rows from a `GROUP BY` of the group and the snapshot levels.
+A time aggregation replaces `snapshots` with the representatives and their weightings, and groups each attribute's rows by your snapshot map.
+`snapshot_keys` gives each snapshot the record's label at its levels, so a snapshot the record lacks matches no label of it.
+
+Every relation of a plan is on `con`.
+DuckDB can underestimate the timed rows of a record, and a join of yours over them adds to that.
+Fetch a small merged result once with `con.from_arrow(rel.to_arrow_table())` before you hand it back.
+DuckDB then knows its exact size, and the plan no longer reads your temporary tables.
+`to_datarecord(n, con, results_only=True, base=record)` takes a network a changed plan built, where each member and bus has a name of `record` and the snapshots are some of `record`'s.
+A merged member keeps the name of one of the members it merges.
+
+### Checking a plan
+
+A plan of a record that `PyPSA.verify` accepts holds what `network` needs.
+A changed plan need not, and `verify()` returns a [`Requirements`](#requirements) of what it lacks:
+
+| Field        | Reports                                                                                                                  |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `categories` | a type PyPSA does not know                                                                                               |
+| `attributes` | `(type, column)`: a required PyPSA column that neither `members` nor `attributes` holds and the record has no default of |
+| `names`      | a member name that two rows of `members` hold                                                                            |
+| `dangling`   | `(type, column)`: a `bus*` column naming a bus that no member of `Bus` is                                                |
+
+`verify(scan_series=True)` also reads every row of every attribute.
+It reports in `dangling` a column whose rows name no member, and in `unsupported_values` a column with two rows at one coordinate.
+Of two rows at one snapshot, `network` keeps either.
+`build` calls no `verify`, and `network` always raises `ValueError` where two rows of `members`, or two static rows of an attribute, hold one member.
+
+### Building a plan step by step
+
+`network()` runs these steps, which are public, so you can build one type or one series alone:
+
+| Step                           | What it does                                                                    |
+| ------------------------------ | ------------------------------------------------------------------------------- |
+| `skeleton()`                   | Returns a network with the plan's `meta`, snapshots, periods and scenarios      |
+| `add_static(n, ctype)`         | Adds a type's static frame to `n`, and with `ctype` `"Shape"` the plan's shapes |
+| `add_series(n, ctype, column)` | Adds one series column of a type to `n`                                         |
+
+`network()` runs `skeleton()`, `add_static` for each type of `components` and for `"Shape"`, then `add_series` for each of `series_columns`.
+The steps follow one order: `skeleton()` first, then `add_static(n, "Bus")`, then a type's static before its series, and each step once per network.
+A step raises `ValueError` where `n` shows the order broken: another type's statics before Bus's, a series before its type's statics, or a type's statics or a series that `n` holds already.
+`add_static` leaves out a member named as one of PyPSA's standard types, which keeps the library's values.
+
+```python
+n = plan.skeleton()
+plan.add_static(n, "Bus")
+plan.add_static(n, "Generator")
+plan.add_series(n, "Generator", "p_max_pu")
+```
 
 ### Writing results
 
