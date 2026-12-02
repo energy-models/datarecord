@@ -9,12 +9,18 @@ SPDX-License-Identifier: CC-BY-4.0
 All notable changes to datarecord are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## Unreleased
 
 ### Fixed
 
 - The PyPSA tool takes a type's port names from `pypsa.components.port_table`
   where PyPSA has it, and no longer raises `AttributeError` on such a PyPSA.
+- `PyPSA.to_datarecord` refuses a time series whose column names no
+  component of its own type, naming the type, the attribute and the columns.
+  A column named like another type's component was written onto that
+  component, and one naming nothing failed only at the write.
+- `PyPSA.build` refuses a record whose rows of an attribute name several
+  labels of a dim PyPSA's registry declares it without, such as a generator's
 
 ## v0.1.0a3 (2026-12-01)
 
