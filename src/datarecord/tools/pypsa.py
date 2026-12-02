@@ -22,10 +22,12 @@ import math
 import operator
 import re
 import warnings
+from collections import Counter
 from collections.abc import Callable, Container, Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from functools import cache, cached_property, reduce
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple
 
 import numpy as np
@@ -54,6 +56,7 @@ from datarecord.duck import (
 )
 from datarecord.protocols import Flags, LazyRelations, RecordLike, Relations
 from datarecord.resolve.fold import Fold
+from datarecord.resolve.record import Record
 from datarecord.schema.categories import matching, with_defaults
 from datarecord.schema.schema import Schema as RecordSchema
 from datarecord.schema.schema import cast_declared, packed, unpacked
@@ -569,6 +572,40 @@ def _one_labelled(record: RecordLike) -> dict[str, DuckDBPyRelation]:
         dim: rel
         for dim, rel in record.dimensions.items()
         if dim != SNAPSHOT and len(rel) == 1
+    }
+
+
+def _bounded(record: RecordLike) -> bool:
+    """Whether every row of `record` names labels of its axes alone, as a `Record`'s and a selection of one's do.
+
+    The protocol promises it of no other record, whose rows a plan restricts
+    to its members and snapshots instead.
+
+    Notes
+    -----
+    - [labels](https://energy-models.github.io/datarecord/reference/layers/#labels)
+    - [removing labels](https://energy-models.github.io/datarecord/reference/layers/#removing-labels)
+    """
+    return isinstance(_root(record), Record)
+
+
+def _alone(
+    record: RecordLike, read: Mapping[str, _TypeMembers]
+) -> dict[str, frozenset[str]]:
+    """Per type of `read`, the attributes whose rows reach a member of no other type; none where an entity is a member of no type.
+
+    Such a row reaches no category, so no type's `reached` tells of it. In a
+    `_bounded` record each row of an attribute of the type's then names a
+    member of it.
+    """
+    entities = record.dimensions.get(ENTITY)
+    typed = sum(len(members.entities) for members in read.values())
+    if entities is None or typed < len(entities):
+        return {}
+    holders = Counter(attr for members in read.values() for attr in members.reached)
+    return {
+        ctype: frozenset(attr for attr in members.reached if holders[attr] == 1)
+        for ctype, members in read.items()
     }
 
 
@@ -2101,16 +2138,33 @@ class _PlanForm:
         self,
         static: DuckDBPyRelation,
         attributes: Mapping[str, tuple[DuckDBPyRelation, Flags]],
+        exact: Container[str],
     ) -> ComponentPlan:
-        """The plan of `static`'s members, in `_pos` order, and of the rows of `attributes` that name one of them."""
+        """The plan of `static`'s members, in `_pos` order, and of the rows of `attributes` that name one of them.
+
+        The rows of a column in `exact` name a member each already and are
+        kept unrestricted, since DuckDB estimates a restriction at a fifth of
+        its rows. Where `static` holds its own `scenario`, a member is not at
+        every scenario, and every column is restricted.
+
+        Notes
+        -----
+        - [why DuckDB must be able to estimate each relation](https://energy-models.github.io/datarecord/about/storage/#why-duckdb-must-be-able-to-estimate-each-relation)
+        """
         members = self._members(static)
         keyed = self.con.from_df(members.project(*map(col, self.keys)).df())
+        whole = self.scenarios is None or SCENARIO not in static.columns
         return ComponentPlan(
             members,
-            {
-                column: (self._rows(long, keyed), flags)
-                for column, (long, flags) in attributes.items()
-            },
+            MappingProxyType(
+                {
+                    column: (
+                        self._rows(long, None if whole and column in exact else keyed),
+                        flags,
+                    )
+                    for column, (long, flags) in attributes.items()
+                }
+            ),
         )
 
     def _members(self, static: DuckDBPyRelation) -> DuckDBPyRelation:
@@ -2123,9 +2177,9 @@ class _PlanForm:
         )
 
     def _rows(
-        self, long: DuckDBPyRelation, keyed: DuckDBPyRelation
+        self, long: DuckDBPyRelation, keyed: DuckDBPyRelation | None
     ) -> DuckDBPyRelation:
-        """`long`'s rows of `keyed`'s members, keyed as a member, the snapshot label as PyPSA's levels.
+        """`long`'s rows of `keyed`'s members, every row where `keyed` is `None`, keyed as a member, the snapshot label as PyPSA's levels.
 
         A row over no `snapshot` is NULL in each level, and a row over no
         `scenario` of a stochastic network is at each scenario. A level is read
@@ -2142,8 +2196,7 @@ class _PlanForm:
             for field, (level, dtype) in self.time.items()
         )
         shaped = rows.project(*map(col, self.keys), *time, col("value"))
-        on = ex_all(col("r", k) == col("m", k) for k in self.keys)
-        return shaped.set_alias("r").join(keyed.set_alias("m"), on, how="semi")
+        return shaped if keyed is None else _of_members(shaped, keyed, self.keys)
 
 
 def _snapshot_fields(schema: RecordSchema) -> list[str]:
@@ -2193,6 +2246,14 @@ def _repeated(rows: DuckDBPyRelation, keys: Sequence[str]) -> bool:
     by = _quoted(keys)
     counted = rows.aggregate(f"{by}, count(*) AS _rows", by)
     return bool(counted.filter(col("_rows") > lit(1)).limit(1).fetchall())
+
+
+def _of_members(
+    rows: DuckDBPyRelation, members: DuckDBPyRelation, keys: Sequence[str]
+) -> DuckDBPyRelation:
+    """The `rows` naming a member of `members` by `keys`."""
+    on = ex_all(col("r", k) == col("m", k) for k in keys)
+    return rows.set_alias("r").join(members.set_alias("m"), on, how="semi")
 
 
 def _unmatched(
@@ -2263,6 +2324,10 @@ class NetworkPlan:
     components: Mapping[str, ComponentPlan]
     #: The record planned from, kept for its relations' lifetime and read for its schema.
     _record: RecordLike
+    #: The planner's own plan of each type, whose rows name a member each.
+    _planned: Mapping[str, ComponentPlan]
+    #: The snapshots every row of `_record` is at, `None` where it may name another (`_bounded`).
+    _spanned: pd.Index | None
 
     @property
     def _keys(self) -> list[str]:
@@ -2346,18 +2411,20 @@ class NetworkPlan:
         ------
         KeyError
             If the plan holds no member of `ctype`, or `ctype` no `column`.
+
+        Notes
+        -----
+        - [planning a build](https://energy-models.github.io/datarecord/reference/tools/#planning-a-build)
         """
         keys, levels = self._keys, self._levels
-        on_member = ex_all(col("r", k) == col("m", k) for k in keys)
-        held = (
-            self._timed(ctype, column)
-            .set_alias("r")
-            .join(self._keyed(ctype).set_alias("m"), on_member, how="semi")
-        )
-        at = ex_all(col("r", level) == col("s", level) for level in levels)
-        held = held.set_alias("r").join(
-            self.snapshot_keys.set_alias("s"), at, how="semi"
-        )
+        held = self._timed(ctype, column)
+        if self.components[ctype] is not self._planned.get(ctype):
+            held = _of_members(held, self._keyed(ctype), keys)
+        if self._spanned is None or not self.snapshots.index.equals(self._spanned):
+            at = ex_all(col("r", level) == col("s", level) for level in levels)
+            held = held.set_alias("r").join(
+                self.snapshot_keys.set_alias("s"), at, how="semi"
+            )
         return held.project(*map(col, keys), *map(col, levels), col("value"))
 
     def holders(self, ctype: str, column: str) -> pd.Index:
@@ -2698,7 +2765,7 @@ class PyPSATool(Tool):
                 if resolved[attr].breakpoints
                 or resolved[attr].varies.intersection(unheld.get(attr, ()))
             }
-            read[ctype] = _TypeMembers.of(record, ctype, connection_frame)
+            read[ctype] = _TypeMembers.of(record, ctype, connection_frame, resolved)
             connections = read[ctype].connections
             if (
                 connections is not None
@@ -2814,14 +2881,23 @@ class PyPSATool(Tool):
         settled = _one_labelled(record)
         if shape.stochastic:
             settled[SCENARIO] = record.dimensions[SCENARIO]
+        bounded = _bounded(record)
         planned = {
-            ctype: self._plan_labels(record, ctype, flagged, settled, form)
+            ctype: self._plan_labels(record, ctype, flagged, settled, form, bounded)
             for ctype in _AXIS_TYPES
         }
+        alone = _alone(record, read) if bounded else {}
         for ctype, members in read.items():
             planned[ctype] = self._plan_members(
-                record, ctype, members, flagged, settled, form
+                record,
+                ctype,
+                members,
+                flagged,
+                settled,
+                form,
+                alone.get(ctype, frozenset()),
             )
+        components = {c: p for c, p in planned.items() if p is not None}
         meta = record.schema.meta
         return NetworkPlan(
             con=record.con,
@@ -2834,8 +2910,10 @@ class PyPSATool(Tool):
                 "crs": meta.get("crs"),
             },
             shapes=_shape_frame(record),
-            components={c: p for c, p in planned.items() if p is not None},
+            components=dict(components),
             _record=record,
+            _planned=components,
+            _spanned=axes.snapshots if bounded else None,
         )
 
     def _plan_labels(
@@ -2845,8 +2923,13 @@ class PyPSATool(Tool):
         flagged: dict[str, Flags],
         settled: Mapping[str, DuckDBPyRelation],
         form: _PlanForm,
+        bounded: bool,
     ) -> ComponentPlan | None:
-        """An `_AXIS_TYPES` type's plan: its dimension's labels with their properties, defaults applied, and the attributes over it, settled over its labels and `settled`; `None` where it has no label."""
+        """An `_AXIS_TYPES` type's plan: its dimension's labels with their properties, defaults applied, and the attributes over it, settled over its labels and `settled`; `None` where it has no label.
+
+        Where `bounded` (`_bounded`), a row of an attribute read as stored
+        names a label, so its rows are left unrestricted.
+        """
         dim = _AXIS_TYPES[ctype]
         frame = record.properties.get(dim)
         if frame is None or not frame.limit(1).fetchall():
@@ -2870,7 +2953,12 @@ class PyPSATool(Tool):
             for attr, spec in schema.attributes.items()
             if attr in flagged and dim in spec.dims
         }
-        return form.component(static, attributes)
+        exact = [
+            attr
+            for attr in attributes
+            if bounded and self.schema.attr(ctype, attr).compute is None
+        ]
+        return form.component(static, attributes, exact)
 
     def _plan_members(
         self,
@@ -2880,8 +2968,13 @@ class PyPSATool(Tool):
         flagged: dict[str, Flags],
         settled: Mapping[str, DuckDBPyRelation],
         form: _PlanForm,
+        alone: frozenset[str],
     ) -> ComponentPlan | None:
-        """An entity type's plan: its members with the buses and per-port columns of their connections, and the attributes it takes, settled over them and `settled`; `None` where the record has no `ctype` property."""
+        """An entity type's plan: its members with the buses and per-port columns of their connections, and the attributes it takes, settled over them and `settled`; `None` where the record has no `ctype` property.
+
+        The rows of an attribute read as stored from one of `alone`
+        (`_alone`) are left unrestricted.
+        """
         static = read.members
         if static is None:
             return None
@@ -2898,10 +2991,12 @@ class PyPSATool(Tool):
         over_entity = [a for a in schema.attributes if schema.addresses(a, ENTITY)]
         carried = _taken(schema, ctype, over_entity)
         attributes: dict[str, tuple[DuckDBPyRelation, Flags]] = {}
+        exact: set[str] = set()
         for attr in carried:
             if attr not in flagged:
                 continue
             flags = flagged[attr]
+            mapped = self.schema.attr(ctype, attr)
             long = unpacked(
                 schema,
                 CONNECTION,
@@ -2914,7 +3009,9 @@ class PyPSATool(Tool):
                 ports = {_INTERNAL_COLUMNS.get(attr, attr): (None, long)}
             for column, (_, rows) in ports.items():
                 attributes[column] = (rows, flags)
-        return form.component(static, attributes)
+                if mapped.compute is None and mapped.source[0] in alone:
+                    exact.add(column)
+        return form.component(static, attributes, exact)
 
     def attribute_of(self, ctype: str, column: str) -> tuple[str, int | None]:
         """The attribute that PyPSA's `column` of `ctype` is written as, with its port, or `None` where PyPSA's registry holds it at no port.
@@ -4854,10 +4951,16 @@ class _TypeMembers:
     entities: frozenset[str]
     #: The members' connections, each at its port; `None` where they have none.
     connections: pd.DataFrame | None
+    #: The attributes with a row reaching a member, as `flags` of the type names them.
+    reached: frozenset[str]
 
     @classmethod
     def of(
-        cls, record: RecordLike, ctype: str, connections: pd.DataFrame | None
+        cls,
+        record: RecordLike,
+        ctype: str,
+        connections: pd.DataFrame | None,
+        reached: Iterable[str],
     ) -> _TypeMembers:
         """`ctype`'s reads, scoping `connections` (`_record_connections`) to it."""
         members = _members(record, ctype)
@@ -4869,7 +4972,12 @@ class _TypeMembers:
         mine = None
         if connections is not None:
             mine = connections[connections[ENTITY].isin(entities)]
-        return cls(members, entities, None if mine is None or mine.empty else mine)
+        return cls(
+            members,
+            entities,
+            None if mine is None or mine.empty else mine,
+            frozenset(reached),
+        )
 
     @property
     def columns(self) -> frozenset[str]:

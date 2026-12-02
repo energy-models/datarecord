@@ -4171,7 +4171,9 @@ def _regrouped(
     con, rows: DuckDBPyRelation, groups: pd.Series, levels: list[str]
 ) -> DuckDBPyRelation:
     """`rows` of members outside `groups` as they are, and those of each group's members averaged under its name, or the first where not a float, fetched once."""
-    _groups = con.from_df(groups.rename("grp").rename_axis("entity").reset_index())
+    _groups = con.from_df(
+        groups.rename("grp").rename_axis("entity").reset_index().astype(str)
+    )
     _rows = rows
     by = ", ".join(levels)
     how = "avg" if _rows.types[-1] == duckdb.sqltypes.DOUBLE else "first"
@@ -4180,7 +4182,7 @@ def _regrouped(
         f"FROM _rows JOIN _groups USING (entity) GROUP BY grp, {by}"
     )
     alone = "SELECT * FROM _rows ANTI JOIN _groups USING (entity)"
-    return _fetched(con, con.sql(f"{alone} UNION ALL {merged}"))
+    return con.sql(f"{alone} UNION ALL {merged}")
 
 
 def _merged(
@@ -4219,15 +4221,10 @@ def _changed(plan: NetworkPlan, ctype: str, **changes) -> NetworkPlan:
     return replace(plan, components={**plan.components, ctype: planned})
 
 
-def _fetched(con, rel: DuckDBPyRelation) -> DuckDBPyRelation:
-    """`rel`'s rows, fetched once."""
-    return con.from_arrow(rel.to_arrow_table())
-
-
 def _with_rows(plan: NetworkPlan, ctype: str, column: str, sql: str) -> NetworkPlan:
     """`plan` with the rows of `ctype`'s `column` and those `sql` selects from them as `_rows`."""
     _rows, flags = plan.components[ctype].attributes[column]
-    rows = _rows.union(_fetched(plan.con, plan.con.sql(sql)))
+    rows = _rows.union(plan.con.sql(sql))
     attributes = {**plan.components[ctype].attributes, column: (rows, flags)}
     return _changed(plan, ctype, attributes=attributes)
 
@@ -4235,7 +4232,7 @@ def _with_rows(plan: NetworkPlan, ctype: str, column: str, sql: str) -> NetworkP
 def _with_members(plan: NetworkPlan, ctype: str, sql: str) -> NetworkPlan:
     """`plan` with `ctype`'s members those `sql` selects from them as `_members`."""
     _members = plan.components[ctype].members
-    return _changed(plan, ctype, members=_fetched(plan.con, plan.con.sql(sql)))
+    return _changed(plan, ctype, members=plan.con.sql(sql))
 
 
 @pytest.fixture(scope="module")
@@ -4243,6 +4240,15 @@ def stochastic_revision(module_store, ac_dc):
     """`ac_dc` over two weighted scenarios, exported once for the module."""
     n = ac_dc.copy()
     n.set_scenarios({"lo": 0.25, "hi": 0.75})
+    return export_network(n, module_store)
+
+
+@pytest.fixture(scope="module")
+def shared_revision(module_store, ac_dc):
+    """`ac_dc` with a series of `p_max_pu` on its links as on its generators, exported once for the module."""
+    n = ac_dc.copy()
+    links = n.c.Link.static.index
+    n.c.Link.dynamic["p_max_pu"] = pd.DataFrame(0.9, index=n.snapshots, columns=links)
     return export_network(n, module_store)
 
 
@@ -4605,6 +4611,63 @@ class TestNetworkPlan:
         explained = plan.con.sql(f"EXPLAIN (FORMAT JSON) {keys.sql_query()}")
         root = json.loads(explained.fetchall()[0][1])[0]
         assert int(root["extra_info"]["Estimated Cardinality"]) == len(keys)
+
+    @pytest.mark.parametrize(
+        "revision",
+        ["single_revision", "stochastic_revision", "periods_revision"],
+        ids=["single", "stochastic", "multiperiod"],
+    )
+    def test_a_series_of_one_type_is_estimated_at_its_row_count(
+        self, request, revision
+    ):
+        """Only loads hold `p_set`, so the plan of a record restricts none of its rows, each of which DuckDB would estimate at a fifth."""
+        plan = PyPSA.plan(request.getfixturevalue(revision).record)
+        rows = plan.series("Load", "p_set")
+        explained = plan.con.sql(f"EXPLAIN (FORMAT JSON) {rows.sql_query()}")
+        root = json.loads(explained.fetchall()[0][1])[0]
+        assert int(root["extra_info"]["Estimated Cardinality"]) == len(rows) > 0
+
+    @pytest.mark.parametrize(
+        ("revision", "selected", "changed", "ctype", "column"),
+        [
+            ("shared_revision", {}, lambda p: p, "Generator", "p_max_pu"),
+            ("periods_revision", {"period": [2040]}, lambda p: p, "Load", "p_set"),
+            (
+                "single_revision",
+                {},
+                lambda p: replace(p, snapshots=p.snapshots.iloc[::2]),
+                "Load",
+                "p_set",
+            ),
+            (
+                "single_revision",
+                {},
+                lambda p: _with_members(p, "Load", "FROM _members LIMIT 2"),
+                "Load",
+                "p_set",
+            ),
+        ],
+        ids=["shared", "period selected", "fewer snapshots", "fewer members"],
+    )
+    def test_a_series_holds_only_the_rows_network_places(
+        self, request, revision, selected, changed, ctype, column
+    ):
+        """Where a link's rows of `p_max_pu`, a dropped period's or a dropped snapshot's rows, or a dropped member's, are there to leak, `series` holds none of them."""
+        record = request.getfixturevalue(revision).record
+        plan = changed(PyPSA.plan(record.select(**selected) if selected else record))
+        n = plan.network()
+        frame = n.c[ctype].dynamic[column]
+        rows = plan.series(ctype, column)
+
+        assert len(rows) == frame.count().sum() > 0, "a row per value `network` places"
+        pd.testing.assert_frame_equal(
+            _pivoted(rows, n, frame),
+            frame,
+            check_names=False,
+            check_freq=False,
+            check_index_type=False,
+            check_column_type=False,
+        )
 
     @pytest.mark.parametrize(
         ("ctype", "columns"),
