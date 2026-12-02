@@ -9,6 +9,13 @@ SPDX-License-Identifier: CC-BY-4.0
 All notable changes to datarecord are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- The PyPSA tool takes a type's port names from `pypsa.components.port_table`
+  where PyPSA has it, and no longer raises `AttributeError` on such a PyPSA.
+
 ## v0.1.0a3 (2026-12-01)
 
 ### Changed

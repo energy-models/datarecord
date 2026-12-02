@@ -1830,14 +1830,41 @@ class _PortTable:
 
 @cache
 def _port_table(ctype: str) -> _PortTable:
+    """`ctype`'s `_PortTable`, from PyPSA's `port_table` where PyPSA has one.
+
+    A PyPSA without `port_table` keeps the stems a type names bare at port `1`
+    on its component class, so `_registry_port_table` reads them from there.
+    """
+    from pypsa.components.types import get as get_component_type
+
+    registered = frozenset(get_component_type(ctype).defaults.index)
+    try:
+        from pypsa.components import port_table
+    except ImportError:
+        return _registry_port_table(ctype, registered)
+    table = port_table(ctype)
+    return _PortTable(
+        registered=registered,
+        one_port=table.one_port,
+        ports=frozenset(table.ports),
+        extends=table.extends,
+        unsuffixed=table.unsuffixed,
+        stems=table.stems,
+    )
+
+
+# TODO(pypsa): delete `_registry_port_table` once every supported PyPSA release
+# has `pypsa.components.port_table`.
+
+
+def _registry_port_table(ctype: str, registered: frozenset[str]) -> _PortTable:
     """`ctype`'s `_PortTable`, from PyPSA's registry and component class."""
     from pypsa.components._types.mixin.multiports import _Multiport
     from pypsa.components.legacy import _CLASS_MAPPING
     from pypsa.components.types import get as get_component_type
 
-    component = get_component_type(ctype)
-    registered = frozenset(component.defaults.index)
-    one_port = component.category in {"controllable_one_port", "passive_one_port"}
+    category = get_component_type(ctype).category
+    one_port = category in {"controllable_one_port", "passive_one_port"}
     suffixed = [
         (stem, int(port))
         for attr in registered
