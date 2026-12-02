@@ -98,7 +98,7 @@ questions page. `pixi run lint` fails on such a link.
 ## Architecture in one paragraph
 
 datarecord stores dimensioned attribute data with a declared schema. A record
-has entities (labels of the `entity` dim, unique record-wide) and multi-dims over
+has entities (labels of the `entity` dimension, unique record-wide) and multi-dimensions over
 them, such as `connection` over `(entity, bus)`. It also has attribute values
 over both, and the axes those values vary along. The `RecordLike` protocol defines a record by
 the relations it exposes, whatever the storage, and a parquet directory is its
@@ -114,19 +114,21 @@ lazily-evaluated design.
 
 ## Releasing
 
-The version lives in `[project].version` in `pyproject.toml`, and there is no
-VCS-derived versioning. `CHANGELOG.md` tracks user-facing changes under an
-`[Unreleased]` heading between releases.
+The release tag sets the version. `pyproject.toml` keeps `version = "0.0.0"`,
+and the build workflow replaces it with the tag name, without the leading `v`.
+`CHANGELOG.md` tracks user-facing changes under an `[Unreleased]` heading
+between releases.
 
 To cut `vX.Y.Z`:
 
-1. Confirm `pixi run test` and `pixi run -e docs docs-build` pass , ideally on
+1. Confirm `pixi run test` and `pixi run -e docs docs-build` pass, ideally on
    a release pull request.
 2. Rename the `[Unreleased]` heading in `CHANGELOG.md` to
-   `vX.Y.Z` with the release date, set `version` in `pyproject.toml`, and set
-   `Version` to `vX.Y.Z` in every DEP header reading `Unreleased`.
+   `vX.Y.Z` with the release date, and set `Version` to `vX.Y.Z` in every DEP
+   header reading `Unreleased`.
 3. Merge the release pull request, then tag the merge commit `vX.Y.Z` and create
-   the GitHub release from that tag.
+   the GitHub release from that tag. The tag starts the build workflow, which
+   publishes the package to PyPI.
 4. Open a follow-up adding a fresh `[Unreleased]` heading to `CHANGELOG.md`.
 
 ## AI-assisted contributions
