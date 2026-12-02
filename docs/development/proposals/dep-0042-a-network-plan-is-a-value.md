@@ -85,7 +85,7 @@ Names are PyPSA's, because the caller speaks PyPSA. It computes merge maps from 
 
 Public steps let a later reader build one dataframe only when a user reads it, which a lazy PyPSA front end on a record needs.
 
-The cost: the column and label rules of the form become API, so a later change to them is a breaking change. A caller's relation can be a deep lazy tree that DuckDB cannot estimate. DuckDB already underestimates the timed rows of the fold, before any join a plan adds. So a caller fetches a small merged result once, `con.from_arrow(rel.to_arrow_table())`, before handing it back. That also ends its dependence on the caller's temporary tables.
+The cost: the column and label rules of the form become API, so a later change to them is a breaking change. A caller's relation can be a deep lazy tree that DuckDB cannot estimate. DuckDB already underestimates the timed rows of the fold, before any join a plan adds. So a caller hands a relation back as it is, and where DuckDB needs its exact size, materialises a small result as a frame or puts a large one in a `scratch_table`. The caller keeps what the relation scans until `network` returns.
 
 ## Usage
 

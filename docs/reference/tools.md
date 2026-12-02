@@ -338,6 +338,9 @@ A Link's `p` is `("p_internal", None)`, as [results on connections](#results-on-
 
 A plan is valid while the record's connection is open.
 `series` and `snapshot_keys` are lazy relations, which you can join to your own tables on `con`.
+Where only one type has rows of the attribute and you have changed neither its `ComponentPlan` nor `snapshots`, DuckDB estimates `series` as it estimates the record's rows.
+Otherwise, and for a record that is no `Record` or selection of one, each restriction to members or snapshots makes DuckDB estimate a fifth of the rows.
+Before you join such a `series` to a small table of yours, put the table in a `scratch_table` or materialise the merged result.
 `to_datarecord(n, con, results_only=True, base=record)` takes a network that `network()` built, as it takes one `build` built.
 
 ### Transforming a plan
@@ -379,8 +382,8 @@ A time aggregation replaces `snapshots` with the representatives and their weigh
 
 Every relation of a plan is on `con`.
 DuckDB can underestimate the timed rows of a record, and a join of yours over them adds to that.
-Fetch a small merged result once with `con.from_arrow(rel.to_arrow_table())` before you hand it back.
-DuckDB then knows its exact size, and the plan no longer reads your temporary tables.
+Hand a relation back as it is: the plan reads it lazily, along with the frames and tables it scans, so keep those until `network` returns.
+Where DuckDB needs its exact size, materialise a small result as a frame and put a large one in a `scratch_table`.
 `to_datarecord(n, con, results_only=True, base=record)` takes a network a changed plan built, where each member and bus has a name of `record` and the snapshots are some of `record`'s.
 A merged member keeps the name of one of the members it merges.
 
