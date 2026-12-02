@@ -19,6 +19,9 @@ All notable changes to datarecord are documented here. The format follows
   component, and one naming nothing failed only at the write.
 - `PyPSA.build` refuses a record whose rows of an attribute name several
   labels of a dim PyPSA's registry declares it without, such as a generator's
+- `PyPSA.build` adds a type's custom columns in the schema's order, the order
+  the network held them in, on every call. It took the order from `flags()`,
+  which differs from call to call.
 - `PyPSA.build` needs about the memory of the series frames it returns,
   rather than several times it. It scatters the rows into each frame batch
   by batch and no longer copies the frame, and DuckDB now hashes the small
