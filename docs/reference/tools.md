@@ -314,6 +314,7 @@ A selection of one period gives `snapshot`.
 | `network(series=False)`     | The network `build` returns, without any series value                                                           |
 | `series_columns`            | Each type's PyPSA columns that vary over `snapshot`, outputs among them                                         |
 | `series(ctype, column)`     | The rows `build` places in `c.dynamic[column]`: `entity`, `scenario` where stochastic, the snapshot and `value` |
+| `statics(ctype, column)`    | The values `build` places in `c.static[column]`: `entity`, `scenario` where stochastic, and `value`             |
 | `holders(ctype, column)`    | The members `series` has rows of, in `c.static` order                                                           |
 | `snapshot_keys`             | A row per snapshot: the record's `label`, PyPSA's index levels and `position` in `n.snapshots`, from 0          |
 | `columns(ctype)`            | Each PyPSA column the plan reads from an attribute, with that attribute and its port                            |
@@ -327,6 +328,13 @@ Where a member has rows at some snapshots only, `build` leaves NaN at the others
 `holders` is `c.dynamic[column].columns`, except for a column PyPSA keeps no static value of, such as an output.
 `build` then gives every member a column, at the default where it has no row.
 
+`statics` returns one row per member of the type.
+Its `value` is the member's static row of the attribute, else its `members` column of the name, else PyPSA's default.
+For a column with a series, `statics` returns the static value that a member without a series row keeps.
+`value` has the dtype the record declares for the attribute, else the dtype in PyPSA's registry.
+`statics` raises `KeyError` for a column that `build` puts in no static frame, such as an output that PyPSA keeps only as a series.
+Of `LineType` and `TransformerType`, `build` keeps PyPSA's own values for a member named as one of its standard types, and `statics` returns the plan's.
+
 A plan lists outputs and inputs alike.
 PyPSA's registry tells them apart: `network(series=False).c[ctype].defaults.status` starts with `Output` for an output.
 A selection's flags can overstate what varies, so a listed column may have no holders.
@@ -337,7 +345,7 @@ Whether a one-port type's column is at port 0 depends on whether the record hold
 A Link's `p` is `("p_internal", None)`, as [results on connections](#results-on-connections) describes.
 
 A plan is valid while the record's connection is open.
-`series` and `snapshot_keys` are lazy relations, which you can join to your own tables on `con`.
+`series`, `statics` and `snapshot_keys` are lazy relations, which you can join to your own tables on `con`.
 Where only one type has rows of the attribute and you have changed neither its `ComponentPlan` nor `snapshots`, DuckDB estimates `series` as it estimates the record's rows.
 Otherwise, and for a record that is no `Record` or selection of one, each restriction to members or snapshots makes DuckDB estimate a fifth of the rows.
 Before you join such a `series` to a small table of yours, put the table in a `scratch_table` or materialise the merged result.
@@ -377,6 +385,8 @@ It also drops `components["SubNetwork"]`, whose members name the buses before th
 
 To merge members of a type, hand back their merged statics as `members` from `con.from_df`.
 The rows of each attribute are then the plan's own rows of the members you keep, by an anti-join on your group map, `UNION ALL` the merged rows from a `GROUP BY` of the group and the snapshot levels.
+To merge a member's series with the static value of a member that has none, coalesce in SQL with `statics(ctype, column)`.
+`statics` reads only the plan's fields, so on a changed plan it returns what that plan's `network` places.
 A time aggregation replaces `snapshots` with the representatives and their weightings, and groups each attribute's rows by your snapshot map.
 `snapshot_keys` gives each snapshot the record's label at its levels, so a snapshot the record lacks matches no label of it.
 

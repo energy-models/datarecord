@@ -15,8 +15,9 @@ All notable changes to datarecord are documented here. The format follows
 
 - `PyPSA.plan(record)` returns a `NetworkPlan`, the network as DuckDB
   relations before it is built. `network(series=False)` builds it without
-  series values, and `series`, `holders` and `snapshot_keys` read a series
-  without building it. `PyPSACollection.plans` returns a plan per member, and
+  series values, `series`, `holders` and `snapshot_keys` read a series
+  without building it, and `statics` reads a static column as a relation.
+  `PyPSACollection.plans` returns a plan per member, and
   `PyPSA.attribute_of` and `PyPSA.column_of` map a PyPSA column to its
   attribute and port and back. `build` is `plan(record).network()`.
 - A `NetworkPlan` is a value you change with `dataclasses.replace`: its
