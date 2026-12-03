@@ -59,8 +59,12 @@ class Requirements:
         piecewise-linear attribute where the tool takes a scalar, or one
         whose rows differ along a dimension the tool holds it without.
     names : frozenset of str
-        Labels the framework scopes per category and two of its categories
-        claim, where a record has one axis row per label.
+        Labels claimed more than once: by two of the framework's categories,
+        which it scopes per category where a record has one axis row per
+        label, or by two members of one category.
+    dangling : frozenset of tuple of (str, str)
+        `(category, attribute)` pairs whose value or rows name a label the
+        record or plan lacks, such as a bus that no member of `Bus` is.
     ignored : frozenset of tuple of (str, str)
         `(category, attribute)` pairs the record stores a value for that the
         tool's category does not take, so the build leaves it out. A report,
@@ -71,6 +75,7 @@ class Requirements:
     - [wide and long rows](https://energy-models.github.io/datarecord/reference/data-model/#wide-and-long-rows)
     - [a label is unique within its dimension](https://energy-models.github.io/datarecord/reference/format/#labels)
     - [consuming a record](https://energy-models.github.io/datarecord/reference/tools/)
+    - [checking a plan](https://energy-models.github.io/datarecord/reference/tools/#checking-a-plan)
     """
 
     dimensions: frozenset[str] = frozenset()
@@ -80,6 +85,7 @@ class Requirements:
     unsupported_dimensions: frozenset[str] = frozenset()
     unsupported_values: frozenset[tuple[str, str]] = frozenset()
     names: frozenset[str] = frozenset()
+    dangling: frozenset[tuple[str, str]] = frozenset()
     ignored: frozenset[tuple[str, str]] = frozenset()
 
     def __bool__(self) -> bool:
@@ -92,6 +98,7 @@ class Requirements:
             or self.unsupported_dimensions
             or self.unsupported_values
             or self.names
+            or self.dangling
         )
 
     def __or__(self, other: Requirements) -> Requirements:
@@ -119,7 +126,14 @@ class Requirements:
         if self.names:
             parts.append(
                 f"labels claimed by more than one category "
-                f"{sorted(self.names)} (https://energy-models.github.io/datarecord/reference/format/#labels)"
+                f"(https://energy-models.github.io/datarecord/reference/format/#labels) "
+                f"or member (https://energy-models.github.io/datarecord/reference/tools/#checking-a-plan) "
+                f"{sorted(self.names)}"
+            )
+        if self.dangling:
+            parts.append(
+                f"dangling references {sorted(self.dangling)} "
+                f"(https://energy-models.github.io/datarecord/reference/tools/#checking-a-plan)"
             )
         return ", ".join(parts) if parts else "nothing"
 
