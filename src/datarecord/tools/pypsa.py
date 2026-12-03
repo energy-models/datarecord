@@ -785,6 +785,33 @@ def _names(index: pd.Index) -> pd.Index:
     return index.get_level_values("name") if isinstance(index, pd.MultiIndex) else index
 
 
+def _melt_batch(
+    labels: dict[str, pd.Index],
+    steps: int,
+    column: pa.Array,
+    positions: pa.Array,
+    values: pa.Array,
+) -> pa.RecordBatch:
+    """The long rows of the series of `labels`, whose values start at the beginning of `values`.
+
+    `column` and `positions` are a full batch's label index and 1-based
+    position, shared by every batch and sliced for the last, so a batch adds
+    only its labels to what the frame already holds.
+    """
+    rows = len(labels[ENTITY]) * steps
+    index = column.slice(0, rows)
+    return pa.RecordBatch.from_pydict(
+        {
+            **{
+                k: pa.DictionaryArray.from_arrays(index, pa.array(v))
+                for k, v in labels.items()
+            },
+            "_pos": positions.slice(0, rows),
+            "value": values.slice(0, rows),
+        }
+    )
+
+
 def _series_labels(columns: pd.Index) -> dict[str, pd.Index]:
     """The entity of each column of a dynamic frame, and its scenario on a stochastic network."""
     labels = {ENTITY: columns.get_level_values(-1)}
@@ -3026,17 +3053,19 @@ class _NetworkSource:
 
         A column repeating `held`'s series is left out (`_differing`).
 
-        Each column becomes one arrow row holding its series as a list, a
-        view of the frame where its layout allows, which DuckDB unnests entity
-        by entity: a parquet row group then holds a handful of entity names,
-        which its dictionary encodes, where snapshot-major rows put every name
-        in each row group and leave them unencoded. The rows are batched by
-        about a row group's values, so DuckDB converts and unnests the batches
-        in parallel, each a slice of the frame.
+        The frame becomes one long arrow table, entity by entity, its values
+        a view of the frame where its layout allows. Each batch holds whole
+        entities, about a row group of values, so DuckDB converts the batches
+        in parallel and a parquet row group holds a handful of entity names
+        in runs.
 
-        A value's position in its list indexes `_snapshot_labels`, so a label
-        never becomes an SQL identifier or literal and is typed as declared.
-        A NaN cell is a NULL row.
+        A value's 1-based position in its series indexes `_snapshot_labels`,
+        so a label never becomes an SQL identifier or literal and is typed as
+        declared. A NaN cell is a NULL row.
+
+        Notes
+        -----
+        - [why DuckDB must be able to estimate each relation](https://energy-models.github.io/datarecord/about/storage/#why-duckdb-must-be-able-to-estimate-each-relation)
         """
         wide = c.dynamic[attr]
         if held is not None and not wide.empty:
@@ -3045,22 +3074,23 @@ class _NetworkSource:
         if wide.empty:
             return None
         labels = _series_labels(wide.columns)
-        steps = len(wide.index)
+        steps, width = wide.shape
+        per = max(1, _MELT_BATCH // steps)
+        column = pa.array(np.repeat(np.arange(per, dtype=np.int32), steps))
+        positions = pa.array(np.tile(np.arange(1, steps + 1, dtype=np.int32), per))
         # PyPSA's float64 frame is one F-contiguous block: a zero-copy view, not a round trip
         values = pa.array(wide.to_numpy().T.reshape(-1), from_pandas=True)
-        offsets = pa.array(np.arange(0, len(values) + 1, steps))
-        table = pa.table(
-            {
-                **{k: pa.array(v) for k, v in labels.items()},
-                "values": pa.LargeListArray.from_arrays(offsets, values),
-            }
-        )
-        batches = table.to_batches(max_chunksize=max(1, _MELT_BATCH // steps))
-        melted = self.con.from_arrow(pa.Table.from_batches(batches)).project(
-            *map(col, labels),
-            fn.unnest(col("values")).alias("value"),
-            fn.generate_subscripts(col("values"), lit(1)).alias("_pos"),
-        )
+        batches = [
+            _melt_batch(
+                {k: v[start : start + per] for k, v in labels.items()},
+                steps,
+                column,
+                positions,
+                values.slice(start * steps),
+            )
+            for start in range(0, width, per)
+        ]
+        melted = self.con.from_arrow(pa.Table.from_batches(batches))
         scenario = col(SCENARIO) if SCENARIO in labels else lit(None)
         return melted.cross(self._snapshot_labels).project(
             col(ENTITY).cast(sqltypes.VARCHAR).alias(ENTITY),
