@@ -4,15 +4,15 @@ SPDX-FileCopyrightText: datarecord contributors
 SPDX-License-Identifier: CC-BY-4.0
 -->
 
-# DEP 42: a PyPSA network plan is a scope a caller varies
+# DEP 42: a network is built from a modifiable plan
 
-| DEP     | 42                                              |
-| ------- | ----------------------------------------------- |
-| Title   | a PyPSA network plan is a scope a caller varies |
-| Author  | Jonas Hörsch                                    |
-| Status  | Implemented (2026-12-02)                        |
-| Created | 2026-12-02                                      |
-| Version | Unreleased                                      |
+| DEP     | 42                                        |
+| ------- | ----------------------------------------- |
+| Title   | a network is built from a modifiable plan |
+| Author  | Jonas Hörsch                              |
+| Status  | Implemented (2026-12-02)                  |
+| Created | 2026-12-02                                |
+| Version | Unreleased                                |
 
 The design landed in [tools](../../reference/tools.md#planning-a-build) and [`Requirements`](../../reference/tools.md#requirements). Where they and this DEP differ, follow those pages.
 
