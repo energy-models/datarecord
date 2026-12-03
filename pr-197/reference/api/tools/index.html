@@ -4788,9 +4788,8 @@ written without <code>results_only</code>, or as results carries none and
 selection or over a record with a dimension of its own, or results over
 a record keeping one. If a deterministic network's results are
 written over a <code>base</code> holding scenarios, results over no
-<code>scenario</code> of fewer scenarios than the record holds, or a
-network's results holding a snapshot, bus, entity or global
-constraint <code>base</code> lacks.
+<code>scenario</code> of fewer scenarios than the record holds. A label
+<code>base</code> lacks is refused at the write, where a row names it.
 On a full export: if types of one dimension carry a custom property
 with different dtypes, a custom column is named <code>shape_...</code> or
 like <code>snapshot</code>, <code>timestep</code>, <code>period</code>, <code>scenario</code>, <code>entity</code> or
@@ -4926,8 +4925,7 @@ named like a dimension holds a value naming no label of it.</p>
 <span class="normal"><a href="#__codelineno-0-3444">3444</a></span>
 <span class="normal"><a href="#__codelineno-0-3445">3445</a></span>
 <span class="normal"><a href="#__codelineno-0-3446">3446</a></span>
-<span class="normal"><a href="#__codelineno-0-3447">3447</a></span>
-<span class="normal"><a href="#__codelineno-0-3448">3448</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-0-3350" name="__codelineno-0-3350"></a><span class="k">def</span><span class="w"> </span><span class="nf">to_datarecord</span><span class="p">(</span>
+<span class="normal"><a href="#__codelineno-0-3447">3447</a></span></pre></div></td><td class="code"><div><pre><span></span><code><a id="__codelineno-0-3350" name="__codelineno-0-3350"></a><span class="k">def</span><span class="w"> </span><span class="nf">to_datarecord</span><span class="p">(</span>
 <a id="__codelineno-0-3351" name="__codelineno-0-3351"></a>    <span class="bp">self</span><span class="p">,</span>
 <a id="__codelineno-0-3352" name="__codelineno-0-3352"></a>    <span class="n">model</span><span class="p">:</span> <span class="n">pypsa</span><span class="o">.</span><span class="n">Network</span><span class="p">,</span>
 <a id="__codelineno-0-3353" name="__codelineno-0-3353"></a>    <span class="n">con</span><span class="p">:</span> <span class="n">DuckDBPyConnection</span><span class="p">,</span>
@@ -4970,62 +4968,61 @@ named like a dimension holds a value naming no label of it.</p>
 <a id="__codelineno-0-3390" name="__codelineno-0-3390"></a><span class="sd">        selection or over a record with a dimension of its own, or results over</span>
 <a id="__codelineno-0-3391" name="__codelineno-0-3391"></a><span class="sd">        a record keeping one. If a deterministic network's results are</span>
 <a id="__codelineno-0-3392" name="__codelineno-0-3392"></a><span class="sd">        written over a `base` holding scenarios, results over no</span>
-<a id="__codelineno-0-3393" name="__codelineno-0-3393"></a><span class="sd">        `scenario` of fewer scenarios than the record holds, or a</span>
-<a id="__codelineno-0-3394" name="__codelineno-0-3394"></a><span class="sd">        network's results holding a snapshot, bus, entity or global</span>
-<a id="__codelineno-0-3395" name="__codelineno-0-3395"></a><span class="sd">        constraint `base` lacks.</span>
-<a id="__codelineno-0-3396" name="__codelineno-0-3396"></a><span class="sd">        On a full export: if types of one dimension carry a custom property</span>
-<a id="__codelineno-0-3397" name="__codelineno-0-3397"></a><span class="sd">        with different dtypes, a custom column is named `shape_...` or</span>
-<a id="__codelineno-0-3398" name="__codelineno-0-3398"></a><span class="sd">        like `snapshot`, `timestep`, `period`, `scenario`, `entity` or</span>
-<a id="__codelineno-0-3399" name="__codelineno-0-3399"></a><span class="sd">        `connection`, or a Shape carries one; if a shape lacks</span>
-<a id="__codelineno-0-3400" name="__codelineno-0-3400"></a><span class="sd">        `component`, `idx` or `type`, two share all three, one on a PyPSA</span>
-<a id="__codelineno-0-3401" name="__codelineno-0-3401"></a><span class="sd">        type names no member the network writes, or one's `component`</span>
-<a id="__codelineno-0-3402" name="__codelineno-0-3402"></a><span class="sd">        names a dimension PyPSA's schema declares; or if a custom text column</span>
-<a id="__codelineno-0-3403" name="__codelineno-0-3403"></a><span class="sd">        named like a dimension holds a value naming no label of it.</span>
-<a id="__codelineno-0-3404" name="__codelineno-0-3404"></a><span class="sd">    UnsupportedRecordError</span>
-<a id="__codelineno-0-3405" name="__codelineno-0-3405"></a><span class="sd">        If two component types share a name.</span>
-<a id="__codelineno-0-3406" name="__codelineno-0-3406"></a>
-<a id="__codelineno-0-3407" name="__codelineno-0-3407"></a><span class="sd">    Notes</span>
-<a id="__codelineno-0-3408" name="__codelineno-0-3408"></a><span class="sd">    -----</span>
-<a id="__codelineno-0-3409" name="__codelineno-0-3409"></a><span class="sd">    - [ports](https://energy-models.github.io/datarecord/reference/tools/#ports)</span>
-<a id="__codelineno-0-3410" name="__codelineno-0-3410"></a><span class="sd">    - [a label is unique within its dimension](https://energy-models.github.io/datarecord/reference/format/#labels)</span>
-<a id="__codelineno-0-3411" name="__codelineno-0-3411"></a><span class="sd">    - [writing a whole record](https://energy-models.github.io/datarecord/reference/layers/)</span>
-<a id="__codelineno-0-3412" name="__codelineno-0-3412"></a><span class="sd">    - [writing results](https://energy-models.github.io/datarecord/reference/tools/#writing-results)</span>
-<a id="__codelineno-0-3413" name="__codelineno-0-3413"></a><span class="sd">    - [a collection](https://energy-models.github.io/datarecord/reference/tools/#a-collection)</span>
-<a id="__codelineno-0-3414" name="__codelineno-0-3414"></a><span class="sd">    """</span>
-<a id="__codelineno-0-3415" name="__codelineno-0-3415"></a>    <span class="n">_require_base</span><span class="p">(</span><span class="n">results_only</span><span class="p">,</span> <span class="n">base</span><span class="p">)</span>
-<a id="__codelineno-0-3416" name="__codelineno-0-3416"></a>    <span class="k">if</span> <span class="ow">not</span> <span class="n">results_only</span> <span class="ow">and</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">base</span><span class="p">,</span> <span class="n">Selection</span><span class="p">):</span>
-<a id="__codelineno-0-3417" name="__codelineno-0-3417"></a>        <span class="n">msg</span> <span class="o">=</span> <span class="p">(</span>
-<a id="__codelineno-0-3418" name="__codelineno-0-3418"></a>            <span class="s2">"A full export is written over a record, not over a selection "</span>
-<a id="__codelineno-0-3419" name="__codelineno-0-3419"></a>            <span class="s2">"of one: its rows would miss the labels the selection squeezes"</span>
-<a id="__codelineno-0-3420" name="__codelineno-0-3420"></a>        <span class="p">)</span>
-<a id="__codelineno-0-3421" name="__codelineno-0-3421"></a>        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="n">msg</span><span class="p">)</span>
-<a id="__codelineno-0-3422" name="__codelineno-0-3422"></a>    <span class="n">own</span> <span class="o">=</span> <span class="p">[]</span> <span class="k">if</span> <span class="n">base</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">_own_dims</span><span class="p">(</span><span class="n">_root</span><span class="p">(</span><span class="n">base</span><span class="p">)</span><span class="o">.</span><span class="n">schema</span><span class="p">)</span>
-<a id="__codelineno-0-3423" name="__codelineno-0-3423"></a>    <span class="n">squeezed</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]</span> <span class="o">=</span> <span class="p">{}</span>
-<a id="__codelineno-0-3424" name="__codelineno-0-3424"></a>    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">base</span><span class="p">,</span> <span class="n">Selection</span><span class="p">):</span>
-<a id="__codelineno-0-3425" name="__codelineno-0-3425"></a>        <span class="n">squeezed</span> <span class="o">=</span> <span class="p">{</span><span class="n">d</span><span class="p">:</span> <span class="n">base</span><span class="o">.</span><span class="n">labels</span><span class="p">[</span><span class="n">d</span><span class="p">]</span> <span class="k">for</span> <span class="n">d</span> <span class="ow">in</span> <span class="n">_squeezed</span><span class="p">(</span><span class="n">base</span><span class="p">)}</span>
-<a id="__codelineno-0-3426" name="__codelineno-0-3426"></a>    <span class="k">if</span> <span class="n">own</span> <span class="ow">and</span> <span class="p">(</span><span class="ow">not</span> <span class="n">results_only</span> <span class="ow">or</span> <span class="nb">len</span><span class="p">(</span><span class="n">own</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">1</span> <span class="ow">or</span> <span class="n">own</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">squeezed</span><span class="p">):</span>
-<a id="__codelineno-0-3427" name="__codelineno-0-3427"></a>        <span class="n">msg</span> <span class="o">=</span> <span class="p">(</span>
-<a id="__codelineno-0-3428" name="__codelineno-0-3428"></a>            <span class="sa">f</span><span class="s2">"A network is not written over a record with a dimension of its own, "</span>
-<a id="__codelineno-0-3429" name="__codelineno-0-3429"></a>            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">own</span><span class="si">}</span><span class="s2">, where its rows would reach every label: write its "</span>
-<a id="__codelineno-0-3430" name="__codelineno-0-3430"></a>            <span class="sa">f</span><span class="s2">"results over the selection it was built from, "</span>
-<a id="__codelineno-0-3431" name="__codelineno-0-3431"></a>            <span class="sa">f</span><span class="s2">"`record.select(</span><span class="si">{</span><span class="n">own</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="si">}</span><span class="s2">=label)`, or the collection with "</span>
-<a id="__codelineno-0-3432" name="__codelineno-0-3432"></a>            <span class="s2">"`PyPSACollection`"</span>
-<a id="__codelineno-0-3433" name="__codelineno-0-3433"></a>        <span class="p">)</span>
-<a id="__codelineno-0-3434" name="__codelineno-0-3434"></a>        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="n">msg</span><span class="p">)</span>
-<a id="__codelineno-0-3435" name="__codelineno-0-3435"></a>    <span class="k">if</span> <span class="ow">not</span> <span class="n">results_only</span> <span class="ow">and</span> <span class="n">base</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">_multiperiod</span><span class="p">(</span><span class="n">base</span><span class="p">):</span>
-<a id="__codelineno-0-3436" name="__codelineno-0-3436"></a>        <span class="n">periods</span> <span class="o">=</span> <span class="n">_axis_labels</span><span class="p">(</span><span class="n">base</span><span class="p">,</span> <span class="n">PERIOD</span><span class="p">)</span>
-<a id="__codelineno-0-3437" name="__codelineno-0-3437"></a>        <span class="k">if</span> <span class="nb">list</span><span class="p">(</span><span class="n">model</span><span class="o">.</span><span class="n">investment_periods</span><span class="p">)</span> <span class="o">!=</span> <span class="n">periods</span><span class="p">:</span>
-<a id="__codelineno-0-3438" name="__codelineno-0-3438"></a>            <span class="n">msg</span> <span class="o">=</span> <span class="p">(</span>
-<a id="__codelineno-0-3439" name="__codelineno-0-3439"></a>                <span class="sa">f</span><span class="s2">"A network of investment periods </span><span class="si">{</span><span class="nb">list</span><span class="p">(</span><span class="n">model</span><span class="o">.</span><span class="n">investment_periods</span><span class="p">)</span><span class="si">}</span><span class="s2"> "</span>
-<a id="__codelineno-0-3440" name="__codelineno-0-3440"></a>                <span class="sa">f</span><span class="s2">"is written over a `base` of </span><span class="si">{</span><span class="n">periods</span><span class="si">}</span><span class="s2"> with "</span>
-<a id="__codelineno-0-3441" name="__codelineno-0-3441"></a>                <span class="s2">"`results_only=True` only"</span>
-<a id="__codelineno-0-3442" name="__codelineno-0-3442"></a>            <span class="p">)</span>
-<a id="__codelineno-0-3443" name="__codelineno-0-3443"></a>            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="n">msg</span><span class="p">)</span>
-<a id="__codelineno-0-3444" name="__codelineno-0-3444"></a>    <span class="n">source</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_source</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">con</span><span class="p">,</span> <span class="n">base</span><span class="p">,</span> <span class="n">results_only</span><span class="p">)</span>
-<a id="__codelineno-0-3445" name="__codelineno-0-3445"></a>    <span class="k">if</span> <span class="ow">not</span> <span class="n">own</span><span class="p">:</span>
-<a id="__codelineno-0-3446" name="__codelineno-0-3446"></a>        <span class="k">return</span> <span class="n">source</span>
-<a id="__codelineno-0-3447" name="__codelineno-0-3447"></a>    <span class="p">(</span><span class="n">dim</span><span class="p">,)</span> <span class="o">=</span> <span class="n">own</span>
-<a id="__codelineno-0-3448" name="__codelineno-0-3448"></a>    <span class="k">return</span> <span class="n">_StackedSource</span><span class="o">.</span><span class="n">of</span><span class="p">({</span><span class="n">squeezed</span><span class="p">[</span><span class="n">dim</span><span class="p">]:</span> <span class="n">source</span><span class="p">},</span> <span class="n">dim</span><span class="p">,</span> <span class="n">con</span><span class="p">,</span> <span class="n">base</span><span class="p">)</span>
+<a id="__codelineno-0-3393" name="__codelineno-0-3393"></a><span class="sd">        `scenario` of fewer scenarios than the record holds. A label</span>
+<a id="__codelineno-0-3394" name="__codelineno-0-3394"></a><span class="sd">        `base` lacks is refused at the write, where a row names it.</span>
+<a id="__codelineno-0-3395" name="__codelineno-0-3395"></a><span class="sd">        On a full export: if types of one dimension carry a custom property</span>
+<a id="__codelineno-0-3396" name="__codelineno-0-3396"></a><span class="sd">        with different dtypes, a custom column is named `shape_...` or</span>
+<a id="__codelineno-0-3397" name="__codelineno-0-3397"></a><span class="sd">        like `snapshot`, `timestep`, `period`, `scenario`, `entity` or</span>
+<a id="__codelineno-0-3398" name="__codelineno-0-3398"></a><span class="sd">        `connection`, or a Shape carries one; if a shape lacks</span>
+<a id="__codelineno-0-3399" name="__codelineno-0-3399"></a><span class="sd">        `component`, `idx` or `type`, two share all three, one on a PyPSA</span>
+<a id="__codelineno-0-3400" name="__codelineno-0-3400"></a><span class="sd">        type names no member the network writes, or one's `component`</span>
+<a id="__codelineno-0-3401" name="__codelineno-0-3401"></a><span class="sd">        names a dimension PyPSA's schema declares; or if a custom text column</span>
+<a id="__codelineno-0-3402" name="__codelineno-0-3402"></a><span class="sd">        named like a dimension holds a value naming no label of it.</span>
+<a id="__codelineno-0-3403" name="__codelineno-0-3403"></a><span class="sd">    UnsupportedRecordError</span>
+<a id="__codelineno-0-3404" name="__codelineno-0-3404"></a><span class="sd">        If two component types share a name.</span>
+<a id="__codelineno-0-3405" name="__codelineno-0-3405"></a>
+<a id="__codelineno-0-3406" name="__codelineno-0-3406"></a><span class="sd">    Notes</span>
+<a id="__codelineno-0-3407" name="__codelineno-0-3407"></a><span class="sd">    -----</span>
+<a id="__codelineno-0-3408" name="__codelineno-0-3408"></a><span class="sd">    - [ports](https://energy-models.github.io/datarecord/reference/tools/#ports)</span>
+<a id="__codelineno-0-3409" name="__codelineno-0-3409"></a><span class="sd">    - [a label is unique within its dimension](https://energy-models.github.io/datarecord/reference/format/#labels)</span>
+<a id="__codelineno-0-3410" name="__codelineno-0-3410"></a><span class="sd">    - [writing a whole record](https://energy-models.github.io/datarecord/reference/layers/)</span>
+<a id="__codelineno-0-3411" name="__codelineno-0-3411"></a><span class="sd">    - [writing results](https://energy-models.github.io/datarecord/reference/tools/#writing-results)</span>
+<a id="__codelineno-0-3412" name="__codelineno-0-3412"></a><span class="sd">    - [a collection](https://energy-models.github.io/datarecord/reference/tools/#a-collection)</span>
+<a id="__codelineno-0-3413" name="__codelineno-0-3413"></a><span class="sd">    """</span>
+<a id="__codelineno-0-3414" name="__codelineno-0-3414"></a>    <span class="n">_require_base</span><span class="p">(</span><span class="n">results_only</span><span class="p">,</span> <span class="n">base</span><span class="p">)</span>
+<a id="__codelineno-0-3415" name="__codelineno-0-3415"></a>    <span class="k">if</span> <span class="ow">not</span> <span class="n">results_only</span> <span class="ow">and</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">base</span><span class="p">,</span> <span class="n">Selection</span><span class="p">):</span>
+<a id="__codelineno-0-3416" name="__codelineno-0-3416"></a>        <span class="n">msg</span> <span class="o">=</span> <span class="p">(</span>
+<a id="__codelineno-0-3417" name="__codelineno-0-3417"></a>            <span class="s2">"A full export is written over a record, not over a selection "</span>
+<a id="__codelineno-0-3418" name="__codelineno-0-3418"></a>            <span class="s2">"of one: its rows would miss the labels the selection squeezes"</span>
+<a id="__codelineno-0-3419" name="__codelineno-0-3419"></a>        <span class="p">)</span>
+<a id="__codelineno-0-3420" name="__codelineno-0-3420"></a>        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="n">msg</span><span class="p">)</span>
+<a id="__codelineno-0-3421" name="__codelineno-0-3421"></a>    <span class="n">own</span> <span class="o">=</span> <span class="p">[]</span> <span class="k">if</span> <span class="n">base</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">_own_dims</span><span class="p">(</span><span class="n">_root</span><span class="p">(</span><span class="n">base</span><span class="p">)</span><span class="o">.</span><span class="n">schema</span><span class="p">)</span>
+<a id="__codelineno-0-3422" name="__codelineno-0-3422"></a>    <span class="n">squeezed</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]</span> <span class="o">=</span> <span class="p">{}</span>
+<a id="__codelineno-0-3423" name="__codelineno-0-3423"></a>    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">base</span><span class="p">,</span> <span class="n">Selection</span><span class="p">):</span>
+<a id="__codelineno-0-3424" name="__codelineno-0-3424"></a>        <span class="n">squeezed</span> <span class="o">=</span> <span class="p">{</span><span class="n">d</span><span class="p">:</span> <span class="n">base</span><span class="o">.</span><span class="n">labels</span><span class="p">[</span><span class="n">d</span><span class="p">]</span> <span class="k">for</span> <span class="n">d</span> <span class="ow">in</span> <span class="n">_squeezed</span><span class="p">(</span><span class="n">base</span><span class="p">)}</span>
+<a id="__codelineno-0-3425" name="__codelineno-0-3425"></a>    <span class="k">if</span> <span class="n">own</span> <span class="ow">and</span> <span class="p">(</span><span class="ow">not</span> <span class="n">results_only</span> <span class="ow">or</span> <span class="nb">len</span><span class="p">(</span><span class="n">own</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">1</span> <span class="ow">or</span> <span class="n">own</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">squeezed</span><span class="p">):</span>
+<a id="__codelineno-0-3426" name="__codelineno-0-3426"></a>        <span class="n">msg</span> <span class="o">=</span> <span class="p">(</span>
+<a id="__codelineno-0-3427" name="__codelineno-0-3427"></a>            <span class="sa">f</span><span class="s2">"A network is not written over a record with a dimension of its own, "</span>
+<a id="__codelineno-0-3428" name="__codelineno-0-3428"></a>            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">own</span><span class="si">}</span><span class="s2">, where its rows would reach every label: write its "</span>
+<a id="__codelineno-0-3429" name="__codelineno-0-3429"></a>            <span class="sa">f</span><span class="s2">"results over the selection it was built from, "</span>
+<a id="__codelineno-0-3430" name="__codelineno-0-3430"></a>            <span class="sa">f</span><span class="s2">"`record.select(</span><span class="si">{</span><span class="n">own</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="si">}</span><span class="s2">=label)`, or the collection with "</span>
+<a id="__codelineno-0-3431" name="__codelineno-0-3431"></a>            <span class="s2">"`PyPSACollection`"</span>
+<a id="__codelineno-0-3432" name="__codelineno-0-3432"></a>        <span class="p">)</span>
+<a id="__codelineno-0-3433" name="__codelineno-0-3433"></a>        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="n">msg</span><span class="p">)</span>
+<a id="__codelineno-0-3434" name="__codelineno-0-3434"></a>    <span class="k">if</span> <span class="ow">not</span> <span class="n">results_only</span> <span class="ow">and</span> <span class="n">base</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">_multiperiod</span><span class="p">(</span><span class="n">base</span><span class="p">):</span>
+<a id="__codelineno-0-3435" name="__codelineno-0-3435"></a>        <span class="n">periods</span> <span class="o">=</span> <span class="n">_axis_labels</span><span class="p">(</span><span class="n">base</span><span class="p">,</span> <span class="n">PERIOD</span><span class="p">)</span>
+<a id="__codelineno-0-3436" name="__codelineno-0-3436"></a>        <span class="k">if</span> <span class="nb">list</span><span class="p">(</span><span class="n">model</span><span class="o">.</span><span class="n">investment_periods</span><span class="p">)</span> <span class="o">!=</span> <span class="n">periods</span><span class="p">:</span>
+<a id="__codelineno-0-3437" name="__codelineno-0-3437"></a>            <span class="n">msg</span> <span class="o">=</span> <span class="p">(</span>
+<a id="__codelineno-0-3438" name="__codelineno-0-3438"></a>                <span class="sa">f</span><span class="s2">"A network of investment periods </span><span class="si">{</span><span class="nb">list</span><span class="p">(</span><span class="n">model</span><span class="o">.</span><span class="n">investment_periods</span><span class="p">)</span><span class="si">}</span><span class="s2"> "</span>
+<a id="__codelineno-0-3439" name="__codelineno-0-3439"></a>                <span class="sa">f</span><span class="s2">"is written over a `base` of </span><span class="si">{</span><span class="n">periods</span><span class="si">}</span><span class="s2"> with "</span>
+<a id="__codelineno-0-3440" name="__codelineno-0-3440"></a>                <span class="s2">"`results_only=True` only"</span>
+<a id="__codelineno-0-3441" name="__codelineno-0-3441"></a>            <span class="p">)</span>
+<a id="__codelineno-0-3442" name="__codelineno-0-3442"></a>            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="n">msg</span><span class="p">)</span>
+<a id="__codelineno-0-3443" name="__codelineno-0-3443"></a>    <span class="n">source</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_source</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">con</span><span class="p">,</span> <span class="n">base</span><span class="p">,</span> <span class="n">results_only</span><span class="p">)</span>
+<a id="__codelineno-0-3444" name="__codelineno-0-3444"></a>    <span class="k">if</span> <span class="ow">not</span> <span class="n">own</span><span class="p">:</span>
+<a id="__codelineno-0-3445" name="__codelineno-0-3445"></a>        <span class="k">return</span> <span class="n">source</span>
+<a id="__codelineno-0-3446" name="__codelineno-0-3446"></a>    <span class="p">(</span><span class="n">dim</span><span class="p">,)</span> <span class="o">=</span> <span class="n">own</span>
+<a id="__codelineno-0-3447" name="__codelineno-0-3447"></a>    <span class="k">return</span> <span class="n">_StackedSource</span><span class="o">.</span><span class="n">of</span><span class="p">({</span><span class="n">squeezed</span><span class="p">[</span><span class="n">dim</span><span class="p">]:</span> <span class="n">source</span><span class="p">},</span> <span class="n">dim</span><span class="p">,</span> <span class="n">con</span><span class="p">,</span> <span class="n">base</span><span class="p">)</span>
 </code></pre></div></td></tr></table></div>
             </details>
     </div>
