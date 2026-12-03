@@ -31,6 +31,10 @@ All notable changes to datarecord are documented here. The format follows
   no member of `Bus` in the new `Requirements.dangling`, and a member name
   on two rows in `names`. `PyPSACollection.plans` is a context manager
   yielding a plan per member.
+- `datarecord.duck.sized_reader(schema, batches, rows)` hands DuckDB arrow
+  record batches with their row count, where DuckDB estimates a bare stream
+  at one row. `batches` is a function that makes them, called once per scan,
+  so a query may scan the rows more than once.
 
 ### Changed
 
