@@ -515,11 +515,12 @@ solved = store.commit(results, parent=inputs)
 With `results_only=True`, `to_datarecord` raises `ValueError` for:
 
 - a missing `base`.
-- a network with a snapshot, bus, global constraint or entity that `base` lacks.
 - a deterministic network over a `base` with scenarios, rather than over the selection at one scenario.
 - a result over no `scenario` from fewer scenarios than the record has.
 - a multi-period network over a single-period `base`, or a single-period one over a multi-period `base` that squeezes no period.
 - a network over a record with a dimension of its own, rather than over the selection at one label.
+
+A snapshot, bus, global constraint or entity that `base` lacks is refused on commit, where a row names it, so a caller may map the network's labels onto `base`'s before the commit.
 
 ### A collection
 
