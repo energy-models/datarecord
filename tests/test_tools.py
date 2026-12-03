@@ -4295,6 +4295,33 @@ def _pivoted(rows: DuckDBPyRelation, n, frame: pd.DataFrame) -> pd.DataFrame:
     return wide.reindex(index=n.snapshots, columns=frame.columns)
 
 
+def _static_values(rows: DuckDBPyRelation, static: pd.DataFrame) -> pd.Series:
+    """`statics` rows as a column of `static`, in its order."""
+    frame = rows.df().rename(columns={"entity": "name"})
+    return frame.set_index(static.index.names)["value"].reindex(static.index)
+
+
+def _assert_statics_match(plan: NetworkPlan) -> None:
+    """`statics` of each of `plan`'s types and static columns is the column `network` builds, but PyPSA's library types, a string column's dtype aside."""
+    n = plan.network(series=False)
+    for ctype in plan.components:
+        c = n.c[ctype]
+        library = [] if c.standard_types is None else c.standard_types.index
+        static = c.static[~c.static.index.get_level_values(-1).isin(library)]
+        for column in static.columns.drop("obj", errors="ignore"):
+            rows = plan.statics(ctype, column)
+            assert rows.columns == [*static.index.names[:-1], "entity", "value"]
+            assert len(rows) == len(static), f"{ctype}.{column}: a row per member"
+            pd.testing.assert_series_equal(
+                _static_values(rows, static),
+                static[column],
+                check_dtype=static[column].dtype != object,
+                check_names=False,
+                check_index_type=False,
+                obj=f"{ctype}.{column}",
+            )
+
+
 def _assert_statics_equal(got, expected) -> None:
     """`got` and `expected` hold the same axes and static frames."""
     pd.testing.assert_index_equal(got.snapshots, expected.snapshots)
@@ -4358,6 +4385,80 @@ class TestNetworkPlan:
                 )
                 read += 1
         assert read, "some series is held"
+
+    def test_statics_are_the_static_frames_columns(self, planned):
+        """Each static column `network` builds, outputs and columns at PyPSA's default among them, a row per member."""
+        _assert_statics_match(PyPSA.plan(planned))
+
+    def test_a_static_is_a_members_own_row_else_a_broader_ones_else_the_default(
+        self, store
+    ):
+        """`p_nom_max` of `fixed` is its own row and of the others the row over every entity, and `marginal_cost`, which the plan holds nowhere, PyPSA's default, as `network` places them."""
+        n = _north()
+        n.remove("Generator", "gen")
+        n.add("Generator", ["full", "fixed", "some"], bus="north")
+        layer = empty_child(export_network(n, store))
+        write_attribute(
+            layer, "p_nom_max", [{"value": 50.0}, {"entity": "fixed", "value": 70.0}]
+        )
+        plan = PyPSA.plan(layer.commit().record)
+        static = plan.network(series=False).c.Generator.static
+
+        assert "marginal_cost" not in {
+            *plan.columns("Generator"),
+            *plan.components["Generator"].members.columns,
+        }
+        for column, expected in [
+            ("p_nom_max", {"full": 50.0, "fixed": 70.0, "some": 50.0}),
+            ("marginal_cost", {"full": 0.0, "fixed": 0.0, "some": 0.0}),
+        ]:
+            got = _static_values(plan.statics("Generator", column), static)
+            assert got.to_dict() == expected == static[column].to_dict(), column
+
+    @pytest.mark.parametrize(
+        "changed",
+        [
+            lambda p: _merged(
+                p,
+                buses={"London": "UK", "Manchester": "UK"},
+                generators={"Manchester Wind": "wind", "Norway Wind": "wind"},
+            ),
+            lambda p: _with_members(p, "Generator", "FROM _members LIMIT 2"),
+        ],
+        ids=["merged", "fewer members"],
+    )
+    def test_a_transformed_plans_statics_are_its_networks(
+        self, single_revision, changed
+    ):
+        """`statics` reads only the plan's fields, so a merged plan's or one with members dropped matches what its `network` builds."""
+        _assert_statics_match(changed(PyPSA.plan(single_revision.record)))
+
+    @pytest.mark.parametrize(
+        ("ctype", "column", "match"),
+        [
+            ("Generator", "no_such_column", r"'no_such_column'\)` names no column"),
+            ("Generator", "p", r"'p'\)` names no column"),
+            ("Widget", "p_nom", "Widget"),
+        ],
+        ids=["unknown column", "series only", "unknown type"],
+    )
+    def test_statics_of_no_static_column_are_refused(
+        self, single_revision, ctype, column, match
+    ):
+        """A column neither PyPSA nor the plan holds, an output PyPSA keeps only as a series, and a type the plan holds no member of."""
+        with pytest.raises(KeyError, match=match):
+            PyPSA.plan(single_revision.record).statics(ctype, column)
+
+    @pytest.mark.parametrize(
+        "revision", ["single_revision", "stochastic_revision"], ids=str
+    )
+    def test_statics_are_estimated_at_their_row_count(self, request, revision):
+        """A left join from the exact-size member keys, no semi-join DuckDB would estimate at a fifth."""
+        plan = PyPSA.plan(request.getfixturevalue(revision).record)
+        rows = plan.statics("Generator", "p_nom")
+        explained = plan.con.sql(f"EXPLAIN (FORMAT JSON) {rows.sql_query()}")
+        root = json.loads(explained.fetchall()[0][1])[0]
+        assert int(root["extra_info"]["Estimated Cardinality"]) == len(rows) > 0
 
     def test_a_series_reads_a_column_at_its_port(self, ported_revision):
         """`efficiency` is port 1 of a Link, `efficiency2` port 2, and a Generator's port 0."""
@@ -4557,6 +4658,7 @@ class TestNetworkPlan:
         skeleton = PyPSA.plan(record).network(series=False)
 
         _assert_statics_equal(skeleton, PyPSA.build(record))
+        _assert_statics_match(PyPSA.plan(record))
         assert "own type" in skeleton.c.LineType.static.index.get_level_values(-1)
         assert skeleton.c.Line.static["type"].unique().tolist() == [
             standard,

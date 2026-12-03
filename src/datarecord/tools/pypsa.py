@@ -58,6 +58,7 @@ from datarecord.protocols import Flags, LazyRelations, RecordLike, Relations
 from datarecord.resolve.fold import Fold
 from datarecord.resolve.record import Record
 from datarecord.schema.categories import matching, with_defaults
+from datarecord.schema.dtypes import DUCK_TYPES
 from datarecord.schema.schema import Schema as RecordSchema
 from datarecord.schema.schema import cast_declared, packed, unpacked
 from datarecord.schema.specs import (
@@ -651,9 +652,7 @@ def _assign_static(
     - [flags](https://energy-models.github.io/datarecord/reference/record/#flags)
     """
     picked = {
-        attr: long
-        for attr, (long, flags) in attributes.items()
-        if SNAPSHOT in flags.broadcast or SNAPSHOT not in flags.varies
+        attr: long for attr, (long, flags) in attributes.items() if _static_held(flags)
     }
     static = members.project(star(), _POS)
     frame = _left_join_values(static, picked, keys, levels, con)
@@ -716,6 +715,11 @@ def _left_join_values(
             .project(star(exclude=["_pos"]))
             .df()
         )
+
+
+def _static_held(flags: Flags) -> bool:
+    """Whether an attribute's static rows give a column of the static frame: not one that only some rows address by `snapshot`."""
+    return SNAPSHOT in flags.broadcast or SNAPSHOT not in flags.varies
 
 
 def _untimed_rows(levels: Iterable[str]) -> Expression:
@@ -2008,6 +2012,23 @@ def _at_port(ctype: str, column: str) -> tuple[str, int] | None:
     return None
 
 
+def _registered(ctype: str, column: str) -> pd.Series | None:
+    """`ctype`'s registry row of `column`, `None` where PyPSA declares none.
+
+    A port beyond a multiport type's registered ones takes the row of port
+    1, as PyPSA extends its registry on import.
+    """
+    from pypsa.components.types import get as get_component_type
+
+    defaults = get_component_type(ctype).defaults
+    if column in defaults.index:
+        return defaults.loc[column]
+    at = _at_port(ctype, column)
+    if at is None:
+        return None
+    return defaults.loc[_port_table(ctype).column(at[0], 1)]
+
+
 def _from_wkt(values: pd.Series, crs: Any) -> pd.Series:
     """A WKT column as the GeoSeries PyPSA keeps, in `crs`."""
     import geopandas as gpd
@@ -2220,6 +2241,18 @@ def _column_attribute(
     return _INTERNAL_RESULTS.get(column, column), None
 
 
+def _declared_value(
+    schema: RecordSchema, ctype: str, column: str, registered: pd.Series | None
+) -> DuckDBPyType | None:
+    """The DuckDB type of `ctype`'s PyPSA `column`: its attribute's in `schema`, else its `registered` row's; `None` where neither declares it."""
+    attribute, _ = _column_attribute(schema, ctype, column)
+    if attribute in schema.attributes:
+        return schema.duck_type(schema.attributes[attribute])
+    if registered is not None:
+        return DUCK_TYPES[_DTYPES.get(registered["typ"], "str")]
+    return None
+
+
 def _declared_default(schema: RecordSchema, ctype: str, attr: str) -> bool:
     """Whether `schema` declares a default of `attr` for `ctype`'s members."""
     return (
@@ -2426,6 +2459,58 @@ class NetworkPlan:
                 self.snapshot_keys.set_alias("s"), at, how="semi"
             )
         return held.project(*map(col, keys), *map(col, levels), col("value"))
+
+    def statics(self, ctype: str, column: str) -> DuckDBPyRelation:
+        """The values of `ctype`'s PyPSA `column` that `network` places in `c.static[column]`, a row per member.
+
+        Columns `entity`, `scenario` where the network is stochastic, and
+        `value`: a member's static row of `column`, else its `members` column
+        of the name, else PyPSA's default. A column with a series holds its
+        static value here. Of LineType and TransformerType, a member named as
+        one of PyPSA's standard types holds the plan's value, where `network`
+        keeps the library's.
+
+        Raises
+        ------
+        KeyError
+            If the plan holds no member of `ctype`, or `network` gives
+            `ctype` no static `column`: one PyPSA keeps only as a series, or
+            one neither PyPSA nor the plan holds.
+
+        Notes
+        -----
+        - [planning a build](https://energy-models.github.io/datarecord/reference/tools/#planning-a-build)
+        """
+        planned = self.components[ctype]
+        keys = self._keys
+        registered = _registered(ctype, column)
+        held = planned.attributes.get(column)
+        rows = held[0] if held is not None and _static_held(held[1]) else None
+        own = [column] if column in planned.members.columns else []
+        if (registered is None and rows is None and not own) or (
+            registered is not None and not registered["static"]
+        ):
+            msg = (
+                f"`statics({ctype!r}, {column!r})` names no column of the static "
+                f"frame `network` builds; read a column PyPSA keeps only as a "
+                f"series with `series`"
+            )
+            raise KeyError(msg)
+        joined = self._keyed(ctype, *own).set_alias("m")
+        values = [col("m", c) for c in own]
+        if rows is not None:
+            static = rows.filter(_untimed_rows(self._levels))
+            static = static.project(*map(col, keys), col("value")).set_alias("a")
+            on = ex_all(col("m", k) == col("a", k) for k in keys)
+            joined = joined.join(static, on, how="left")
+            values.insert(0, col("a", "value"))
+        schema = self._record.schema
+        dtype = _declared_value(schema, ctype, column, registered)
+        if dtype is None:
+            dtype = joined.project(values[0]).types[0]
+        default = None if registered is None else _default(registered["default"])
+        value = coalesce(*values, lit(default)).cast(dtype).alias("value")
+        return joined.project(*(col("m", k) for k in keys), value)
 
     def holders(self, ctype: str, column: str) -> pd.Index:
         """The members `series` holds rows of, in `c.static` order, by `(scenario, name)` where the network is stochastic.
@@ -2663,10 +2748,18 @@ class NetworkPlan:
         timed = ex_all(col(level).isnotnull() for level in self._levels)
         return long.filter(timed & col("value").isnotnull())
 
-    def _keyed(self, ctype: str) -> DuckDBPyRelation:
-        """`ctype`'s member keys and `_pos`, read once, for joins of exact size."""
+    def _keyed(self, ctype: str, *columns: str) -> DuckDBPyRelation:
+        """`ctype`'s member keys, `columns` of `members` as declared and `_pos`, read once, for joins of exact size."""
         members = self.components[ctype].members
-        return self.con.from_df(members.project(*map(col, self._keys), _POS).df())
+        typed = dict(zip(members.columns, members.types, strict=True))
+        read = self.con.from_df(
+            members.project(*map(col, [*self._keys, *columns]), _POS).df()
+        )
+        return read.project(
+            *map(col, self._keys),
+            *(col(c).cast(typed[c]).alias(c) for c in columns),
+            col("_pos"),
+        )
 
 
 # -- the tool ---------------------------------------------------------------
