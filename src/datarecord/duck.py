@@ -31,7 +31,7 @@ from collections.abc import Callable, Container, Iterable, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager, suppress
 from functools import partial, reduce
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 import duckdb
@@ -45,7 +45,14 @@ from duckdb import (
     sqltypes,
 )
 from duckdb import SQLExpression as sql
+
+# DuckDB 2.0 takes a stream's row count only from a source of its private
+# `_sources` protocol; pyproject caps duckdb so a move breaks this import.
+from duckdb._sources.arrow import ArrowScanSource
 from duckdb.sqltypes import DuckDBPyType
+
+if TYPE_CHECKING:
+    import pyarrow as pa
 
 
 class _Functions:
@@ -310,6 +317,68 @@ def as_relation(frame: Any, con: DuckDBPyConnection) -> DuckDBPyRelation:
         )
         raise ValueError(msg)
     return rel
+
+
+class SizedBatches(ArrowScanSource):
+    """Arrow record batches made anew for each scan, which DuckDB estimates at `rows` rows.
+
+    Notes
+    -----
+    - [why DuckDB must be able to estimate each relation](https://energy-models.github.io/datarecord/about/storage/#why-duckdb-must-be-able-to-estimate-each-relation)
+    """
+
+    schema_is_stable = True
+
+    def __init__(
+        self,
+        schema: "pa.Schema",
+        batches: Callable[[], Iterable["pa.RecordBatch"]],
+        rows: int,
+    ) -> None:
+        super().__init__(batches)
+        self._schema = schema
+        self._rows = rows
+
+    def rows(self) -> int:
+        return self._rows
+
+    def __arrow_c_schema__(self) -> object:
+        return self._schema.__arrow_c_schema__()
+
+    def __arrow_c_stream__(self, requested_schema: object = None) -> object:
+        """A new stream, which `from_arrow` also asks for before it takes this as a source."""
+        import pyarrow as pa
+
+        reader = pa.RecordBatchReader.from_batches(self._schema, self.obj())
+        return reader.__arrow_c_stream__(requested_schema)
+
+    def stream(
+        self, columns: Sequence[int] | None, filters: Sequence[Any]
+    ) -> tuple[object, bool]:
+        return self.__arrow_c_stream__(), False
+
+
+def sized_reader(
+    schema: "pa.Schema",
+    batches: Callable[[], Iterable["pa.RecordBatch"]],
+    rows: int,
+) -> SizedBatches:
+    """The batches of `schema` that `batches` makes, as a source for `con.from_arrow` that DuckDB estimates at `rows` rows.
+
+    A stream carries no length, so DuckDB estimates a bare record batch
+    reader at one row and reads it once. This source is read as often as a
+    query scans it.
+
+    Parameters
+    ----------
+    batches
+        Called once per scan, so it must make the same batches each time.
+        DuckDB pulls a batch as the scan needs it, so a generator holds only
+        those in flight.
+    rows
+        The number of rows of all batches together.
+    """
+    return SizedBatches(schema, batches, rows)
 
 
 def ensure_local_dir(uri: str, *, parent: bool = False) -> None:
