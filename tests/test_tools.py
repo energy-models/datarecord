@@ -24,7 +24,7 @@ import pypsa
 import pytest
 from duckdb import DuckDBPyRelation
 
-from datarecord import Revision, Workspace
+from datarecord import Revision, Workspace, duck
 from datarecord.schema.specs import Dimension, PropertySpec
 from datarecord.tools.base import Requirements, Schema, UnsupportedRecordError
 from datarecord.tools.pypsa import (
@@ -4195,7 +4195,7 @@ def _merged(
     """
     con = plan.con
     groups = {"Bus": buses, "Generator": generators}
-    components = {}
+    components: dict[str, ComponentPlan | None] = {"SubNetwork": None}
     for ctype, planned in plan.components.items():
         if ctype == "SubNetwork":
             continue
@@ -4212,13 +4212,13 @@ def _merged(
             con.from_df(frame.drop_duplicates("entity")), attributes
         )
     snapshots = plan.snapshots.iloc[::2] * 2
-    return replace(plan, snapshots=snapshots, components=components)
+    return plan.replace(snapshots=snapshots, components=components)
 
 
 def _changed(plan: NetworkPlan, ctype: str, **changes) -> NetworkPlan:
     """`plan` with `ctype`'s plan given `changes`."""
     planned = replace(plan.components[ctype], **changes)
-    return replace(plan, components={**plan.components, ctype: planned})
+    return plan.replace(components={ctype: planned})
 
 
 def _with_rows(plan: NetworkPlan, ctype: str, column: str, sql: str) -> NetworkPlan:
@@ -4553,17 +4553,17 @@ class TestNetworkPlan:
     def test_a_collection_plans_each_member(self, multiperiod_revision):
         """`plans` maps through `network` to `build`, a plan of the member's selection each."""
         record = multiperiod_revision.record
-        plans = PyPSACollection.plans(record)
         built = PyPSACollection.build(record)
 
-        assert plans.index.name == "period"
-        assert list(plans.index) == list(built.index)
-        for period, plan in plans.items():
-            assert_networks_equal(plan.network(), built[period])
-            _assert_statics_equal(
-                plan.network(series=False),
-                PyPSA.build(record.select(period=[period])),
-            )
+        with PyPSACollection.plans(record) as plans:
+            assert plans.index.name == "period"
+            assert list(plans.index) == list(built.index)
+            for period, plan in plans.items():
+                assert_networks_equal(plan.network(), built[period])
+                _assert_statics_equal(
+                    plan.network(series=False),
+                    PyPSA.build(record.select(period=[period])),
+                )
 
     def test_a_stochastic_plan_keeps_its_scenarios(self, stochastic_revision):
         """`series` has `scenario`, and the statics their `(scenario, name)` index and weights."""
@@ -4737,7 +4737,7 @@ class TestNetworkPlan:
             (
                 "single_revision",
                 {},
-                lambda p: replace(p, snapshots=p.snapshots.iloc[::2]),
+                lambda p: p.replace(snapshots=p.snapshots.iloc[::2]),
                 "Load",
                 "p_set",
             ),
@@ -4975,9 +4975,7 @@ class TestNetworkPlan:
                 Requirements(names=frozenset({"Norway Gas"})),
             ),
             (
-                lambda p: replace(
-                    p, components={**p.components, "Widget": p.components["Load"]}
-                ),
+                lambda p: p.replace(components={"Widget": p.components["Load"]}),
                 False,
                 Requirements(categories=frozenset({"Widget"})),
             ),
@@ -5044,3 +5042,135 @@ class TestNetworkPlan:
             check_names=False,
             check_freq=False,
         )
+
+    @pytest.mark.parametrize("closing", ["block", "root", "variant"])
+    def test_closing_a_plan_drops_the_tables_of_its_variants(
+        self, single_revision, closing
+    ):
+        """Leaving the `with` block, or `close` on the plan or on a variant of it, drops every table either made, and a relation of either then fails."""
+        con = single_revision.record.con
+        before = scratch_tables(con)
+        with PyPSA.plan(single_revision.record) as plan:
+            variant = plan.replace(snapshots=plan.snapshots.iloc[::2])
+            relations = [
+                plan.statics("Generator", "p_nom"),
+                variant.series("Generator", "p_max_pu"),
+            ]
+            assert scratch_tables(con) > before, "the plan holds tables"
+            if closing != "block":
+                {"root": plan, "variant": variant}[closing].close()
+                assert scratch_tables(con) == before, f"`close` on the {closing}"
+
+        assert scratch_tables(con) == before, "no table of the plan is left"
+        for rel in relations:
+            with pytest.raises(duckdb.CatalogException):
+                rel.fetchall()
+
+    @pytest.mark.parametrize(
+        ("revision", "changes", "made"),
+        [
+            ("single_revision", lambda p: {"meta": p.meta}, 0),
+            ("single_revision", lambda p: {"snapshots": p.snapshots.iloc[::2]}, 1),
+            ("single_revision", lambda p: {"components": {"Load": None}}, 0),
+            (
+                "single_revision",
+                lambda p: {"components": {"Load": p.components["Load"]}},
+                1,
+            ),
+            (
+                "stochastic_revision",
+                lambda p: {"scenarios": p.scenarios / p.scenarios.sum()},
+                lambda p: 1 + len(p.components),
+            ),
+        ],
+        ids=["meta", "snapshots", "type removed", "type", "scenarios"],
+    )
+    def test_a_variant_makes_tables_only_for_what_changes(
+        self, request, revision, changes, made
+    ):
+        """A variant reads the plan's tables of every axis and type it leaves as it is; new scenarios order every type's members anew."""
+        record = request.getfixturevalue(revision).record
+        with PyPSA.plan(record) as plan:
+            before = scratch_tables(record.con)
+            plan.replace(**changes(plan))
+            expected = made(plan) if callable(made) else made
+            assert len(scratch_tables(record.con) - before) == expected, (
+                "a table per changed axis and type alone"
+            )
+
+    def test_components_change_only_the_types_named(self, single_revision):
+        """A type named with a plan keeps its place, `None` leaves the variant without the type and the plan with it, and a type the plan lacks stays absent."""
+        with PyPSA.plan(single_revision.record) as plan:
+            variant = plan.replace(
+                components={
+                    "Bus": plan.components["Bus"],
+                    "Load": None,
+                    "Widget": None,
+                }
+            )
+
+            assert "Load" in plan.components, "the plan is unchanged"
+            assert list(variant.components) == [
+                ctype for ctype in plan.components if ctype != "Load"
+            ], "Bus keeps its place, first"
+            assert variant.network(series=False).c.Load.static.empty
+
+    @pytest.mark.parametrize(
+        ("change", "error", "match"),
+        [
+            (lambda p: replace(p, snapshots=p.snapshots), TypeError, "snapshots"),
+            (
+                lambda p: p.replace(snapshot=p.snapshots),
+                TypeError,
+                r"`replace` takes no \['snapshot'\]",
+            ),
+            (
+                lambda p: p.replace(snapshots=p.snapshots.rename_axis("time")),
+                ValueError,
+                r"indexed by \['time'\], where the rows' snapshot columns",
+            ),
+        ],
+        ids=["dataclasses.replace", "unknown keyword", "renamed levels"],
+    )
+    def test_a_variant_is_made_by_replace_alone(
+        self, single_revision, change, error, match
+    ):
+        """`dataclasses.replace`, a keyword naming no property and snapshots whose levels name no column of the rows are refused."""
+        with (
+            PyPSA.plan(single_revision.record) as plan,
+            pytest.raises(error, match=match),
+        ):
+            change(plan)
+
+    def test_series_steps_make_no_table(self, planned, monkeypatch):
+        """`add_series` places rows by the plan's own tables of snapshots and members, so no series column makes a table of its own."""
+        made = []
+        create = duck.temp_table
+
+        def counted(*args):
+            made.append(args[-1])
+            return create(*args)
+
+        with PyPSA.plan(planned) as plan:
+            n = plan.network(series=False)
+            monkeypatch.setattr(duck, "temp_table", counted)
+            for ctype, columns in plan.series_columns.items():
+                for column in columns:
+                    plan.add_series(n, ctype, column)
+
+        assert any(plan.series_columns.values()), "some series is added"
+        assert made == [], "no table per series column"
+
+    @pytest.mark.parametrize(
+        ("tool", "revision"),
+        [(PyPSA, "single_revision"), (PyPSACollection, "periods_revision")],
+        ids=["network", "collection"],
+    )
+    def test_a_build_leaves_no_table(self, request, tool, revision):
+        """`build` closes the plans it builds from."""
+        record = request.getfixturevalue(revision).record
+        before = scratch_tables(record.con)
+
+        tool.build(record)
+
+        assert scratch_tables(record.con) == before
