@@ -32,6 +32,13 @@ All notable changes to datarecord are documented here. The format follows
   on two rows in `names`. `PyPSACollection.plans` is a context manager
   yielding a plan per member.
 
+### Changed
+
+- `PyPSA.to_datarecord(..., results_only=True, base=base)` accepts a network
+  with a snapshot, bus, global constraint or entity that `base` lacks. The
+  commit refuses such a label where a row names it, so a caller can convert
+  the results as an intermediate and map them onto `base`'s labels first.
+
 ### Fixed
 
 - `PyPSA.to_datarecord` refuses a time series whose column names no

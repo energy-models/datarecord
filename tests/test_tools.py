@@ -961,6 +961,28 @@ class TestPyPSA:
             "`base` keeps the `mu` of the constraint the re-solve lacks"
         )
 
+    def test_results_at_a_global_constraint_base_lacks_are_refused_on_commit(
+        self, store
+    ):
+        """Results naming a global constraint `base` lacks convert, so a caller can map them onto `base`'s labels, and the commit refuses them.
+
+        Notes
+        -----
+        - [writing results](https://energy-models.github.io/datarecord/reference/tools/#writing-results)
+        """
+        n = _constrained()
+        revision = export_network(n, store)
+        n.remove("GlobalConstraint", n.c.GlobalConstraint.static.index)
+        n.add("GlobalConstraint", "cap_all", sense="<=", constant=2.0, mu=0.5)
+        layer = PyPSA.to_datarecord(
+            n, revision.record.con, results_only=True, base=revision.record
+        )
+
+        mu = layer.attributes["mu"].df()
+        assert mu.set_index("global_constraint")["value"].to_dict() == {"cap_all": 0.5}
+        with pytest.raises(ValueError, match=r"names 'global_constraint' labels"):
+            store.commit(layer, parent=revision)
+
     def test_a_property_is_addressed_by_its_subject(self, single_revision):
         """`x` is a line's reactance and `bus.x` a bus's coordinate; `carrier` alone is neither.
 
@@ -2250,7 +2272,7 @@ class TestPyPSA:
     def test_a_re_solve_of_some_snapshots_keeps_bases_series_elsewhere(
         self, exported, solved
     ):
-        """Over a single-period `base`, a re-solve of some snapshots takes them and leaves `base`'s dispatch at the rest; one of snapshots `base` lacks is refused at the call.
+        """Over a single-period `base`, a re-solve of some snapshots takes them and leaves `base`'s dispatch at the rest; one of snapshots `base` lacks is refused on commit.
 
         Notes
         -----
@@ -2266,8 +2288,8 @@ class TestPyPSA:
             built[expected.columns], expected, check_names=False, check_freq=False
         )
         n.set_snapshots(n.snapshots + pd.DateOffset(years=100))
-        with pytest.raises(ValueError, match="snapshot labels `base` lacks"):
-            PyPSA.to_datarecord(n, base.record.con, results_only=True, base=base.record)
+        with pytest.raises(ValueError, match="names 'snapshot' labels"):
+            _results_over(base, n)
 
     @pytest.fixture
     def swept(self, exported, sweep):
@@ -3080,13 +3102,11 @@ class TestPyPSA:
         ("edit", "match"),
         [
             pytest.param(_resized, "'Manchester Wind' has `p_nom_opt`", id="conflict"),
-            pytest.param(
-                _with_new_snapshot, "snapshot labels `base` lacks", id="snapshot"
-            ),
+            pytest.param(_with_new_snapshot, "names 'timestep' labels", id="snapshot"),
             pytest.param(_relabelled, "has investment periods", id="period"),
             pytest.param(
                 _with_newcomer,
-                r"entity labels `base` lacks: \['Newcomer'\]",
+                r"names 'entity' labels \['Newcomer'\]",
                 id="entity",
             ),
             pytest.param(_stochastic, "is stochastic", id="stochastic"),
@@ -3101,12 +3121,9 @@ class TestPyPSA:
         -----
         - [writing results](https://energy-models.github.io/datarecord/reference/tools/#writing-results)
         """
-        record = multiperiod_revision.record
         members = _over(edit(_myopic(multiperiod_solved)), "period")
         with pytest.raises(ValueError, match=match):
-            PyPSACollection.to_datarecord(
-                members, record.con, results_only=True, base=record
-            )
+            _results_over(multiperiod_revision, members)
 
     @pytest.mark.slow
     def test_a_myopic_solve_exports_the_network_of_one_solve(
@@ -3196,7 +3213,7 @@ class TestPyPSA:
 
     @pytest.mark.slow
     def test_results_of_selected_snapshots_land_on_them(self, multiperiod_revision):
-        """A network of some snapshots of every period writes its results at `base`'s labels of them, and one of snapshots `base` lacks is refused at the call.
+        """A network of some snapshots of every period writes its results at `base`'s labels of them, and one of snapshots `base` lacks is refused on commit.
 
         Notes
         -----
@@ -3229,8 +3246,8 @@ class TestPyPSA:
         n.set_snapshots(
             pd.MultiIndex.from_arrays([periods, timesteps + pd.DateOffset(years=100)])
         )
-        with pytest.raises(ValueError, match="snapshot labels `base` lacks"):
-            PyPSA.to_datarecord(n, base.record.con, results_only=True, base=base.record)
+        with pytest.raises(ValueError, match="names 'timestep' labels"):
+            _results_over(base, n)
 
     @pytest.mark.slow
     @pytest.mark.parametrize("listed", [True, False], ids=["list", "label"])

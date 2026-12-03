@@ -3390,9 +3390,8 @@ class PyPSATool(Tool):
             selection or over a record with a dimension of its own, or results over
             a record keeping one. If a deterministic network's results are
             written over a `base` holding scenarios, results over no
-            `scenario` of fewer scenarios than the record holds, or a
-            network's results holding a snapshot, bus, entity or global
-            constraint `base` lacks.
+            `scenario` of fewer scenarios than the record holds. A label
+            `base` lacks is refused at the write, where a row names it.
             On a full export: if types of one dimension carry a custom property
             with different dtypes, a custom column is named `shape_...` or
             like `snapshot`, `timestep`, `period`, `scenario`, `entity` or
@@ -4696,45 +4695,18 @@ class _ResultsSource(_NetworkSource):
         return pd.DataFrame({PERIOD: self._periods[0], TIMESTEP: snapshots})
 
     def check(self) -> None:
-        """Refuse a network holding a snapshot, bus, global constraint or entity `base` lacks, or first-stage results of fewer scenarios than the record, at the call rather than the write.
-
-        Raises
-        ------
-        ValueError
-            If it holds one.
-        """
-        self._refuse_first_stage()
-        snapshots = _lacking(
-            self._snapshot_rel, self.base.dimensions[SNAPSHOT], SNAPSHOT
-        )
-        held = {
-            BUS: self._labels("Bus")[BUS],
-            GLOBAL_CONSTRAINT: self._labels("GlobalConstraint")[GLOBAL_CONSTRAINT],
-            ENTITY: self._entity_frame[ENTITY],
-        }
-        unknown = {
-            SNAPSHOT: [label for (label,) in snapshots.fetchall()],
-            **{
-                dim: labels[~labels.isin(_axis_labels(self.base, dim))].tolist()
-                for dim, labels in held.items()
-            },
-        }
-        for dim, labels in unknown.items():
-            if labels:
-                msg = f"The network has {dim} labels `base` lacks: {labels}"
-                raise ValueError(msg)
-
-    def _refuse_first_stage(self) -> None:
-        """Refuse results over no `scenario`, such as `p_nom_opt`, of a network holding fewer scenarios than the record.
+        """Refuse snapshots `_snapshots` refuses, and results over no `scenario`, such as `p_nom_opt`, of a network holding fewer scenarios than the record.
 
         Such a result is the decision for the scenarios solved alone, which
-        would stand beside the other scenarios' results solved jointly.
+        would stand beside the other scenarios' results solved jointly. A
+        label `base` lacks is refused at the write, where a row names it.
 
         Raises
         ------
         ValueError
-            If the network writes one.
+            If the network holds either.
         """
+        _ = self._snapshots  # forced, so `_snapshots` refuses at the call
         scenarios = _axis_labels(_root(self.base), SCENARIO)
         held = len(self.n.scenarios) if self.n.has_scenarios else 1
         if len(scenarios) <= held:
