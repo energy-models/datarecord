@@ -149,15 +149,15 @@ DuckDB 2.0 can show a reader on another cursor part of a committed transaction o
 
 ### Should a plan's `Flags` shrink to what `network` reads?
 
-A `ComponentPlan` pairs each attribute's rows with their `Flags`, of which `network` reads only whether `snapshot` varies and whether it is broadcast ([tools](../reference/tools.md#transforming-a-plan)). A caller who changes the rows has to supply the rest of `Flags` as well ([DEP 42](../development/proposals/dep-0042-a-network-plan-is-a-scope.md)).
+A `ComponentPlan` pairs each attribute's rows with their `Flags`, of which `network` reads only whether `snapshot` varies and whether it is broadcast ([tools](../reference/tools.md#transforming-a-plan)). A caller who changes the rows has to supply the rest of `Flags` as well ([DEP 42](../development/proposals/dep-0042-a-network-is-built-from-a-modifiable-plan.md)).
 
 ### Should a plan's `verify` scan the series by default?
 
-`verify()` reads every row of every attribute only with `scan_series=True` ([tools](../reference/tools.md#checking-a-plan)). Without it, two rows at one snapshot or a row naming no member go unreported ([DEP 42](../development/proposals/dep-0042-a-network-plan-is-a-scope.md)).
+`verify()` reads every row of every attribute only with `scan_series=True` ([tools](../reference/tools.md#checking-a-plan)). Without it, two rows at one snapshot or a row naming no member go unreported ([DEP 42](../development/proposals/dep-0042-a-network-is-built-from-a-modifiable-plan.md)).
 
 ### Should `to_datarecord` read a variant of a plan back?
 
-`to_datarecord(n, con, results_only=True, base=record)` takes the network a variant of a plan built where each merged member keeps the name of a member it merges ([tools](../reference/tools.md#transforming-a-plan)). Reading the plan itself would expand the results of merged members without the caller's maps ([DEP 42](../development/proposals/dep-0042-a-network-plan-is-a-scope.md)).
+`to_datarecord(n, con, results_only=True, base=record)` takes the network a variant of a plan built where each merged member keeps the name of a member it merges ([tools](../reference/tools.md#transforming-a-plan)). Reading the plan itself would expand the results of merged members without the caller's maps ([DEP 42](../development/proposals/dep-0042-a-network-is-built-from-a-modifiable-plan.md)).
 
 ## Settled
 
