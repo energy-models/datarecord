@@ -2820,12 +2820,12 @@ The network has no column for it, so the store fills it from <code>base</code> o
 <p>With <code>results_only=True</code>, <code>to_datarecord</code> raises <code>ValueError</code> for:</p>
 <ul>
 <li>a missing <code>base</code>.</li>
-<li>a network with a snapshot, bus, global constraint or entity that <code>base</code> lacks.</li>
 <li>a deterministic network over a <code>base</code> with scenarios, rather than over the selection at one scenario.</li>
 <li>a result over no <code>scenario</code> from fewer scenarios than the record has.</li>
 <li>a multi-period network over a single-period <code>base</code>, or a single-period one over a multi-period <code>base</code> that squeezes no period.</li>
 <li>a network over a record with a dimension of its own, rather than over the selection at one label.</li>
 </ul>
+<p>A snapshot, bus, global constraint or entity that <code>base</code> lacks is refused on commit, where a row names it, so a caller may map the network's labels onto <code>base</code>'s before the commit.</p>
 <h3 id="a-collection">A collection<a class="headerlink" href="#a-collection" title="Permanent link">&para;</a></h3>
 <p><code>PyPSACollection</code> writes and builds a <code>pypsa.NetworkCollection</code>, each member through <code>PyPSA</code>.
 Its dimension is the name of the collection's one index level, either <code>period</code> or a dimension of the record's own.

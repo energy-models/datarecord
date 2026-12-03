@@ -928,6 +928,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#changed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#fixed" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -956,7 +967,7 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#changed" class="md-nav__link">
+  <a href="#changed_1" class="md-nav__link">
     <span class="md-ellipsis">
       
         Changed
@@ -1006,7 +1017,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#changed_1" class="md-nav__link">
+  <a href="#changed_2" class="md-nav__link">
     <span class="md-ellipsis">
       
         Changed
@@ -1101,6 +1112,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#changed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#fixed" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1129,7 +1151,7 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#changed" class="md-nav__link">
+  <a href="#changed_1" class="md-nav__link">
     <span class="md-ellipsis">
       
         Changed
@@ -1179,7 +1201,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#changed_1" class="md-nav__link">
+  <a href="#changed_2" class="md-nav__link">
     <span class="md-ellipsis">
       
         Changed
@@ -1277,6 +1299,13 @@ SPDX-License-Identifier: CC-BY-4.0
   at one row. <code>batches</code> is a function that makes them, called once per scan,
   so a query may scan the rows more than once.</li>
 </ul>
+<h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>PyPSA.to_datarecord(..., results_only=True, base=base)</code> accepts a network
+  with a snapshot, bus, global constraint or entity that <code>base</code> lacks. The
+  commit refuses such a label where a row names it, so a caller can convert
+  the results as an intermediate and map them onto <code>base</code>'s labels first.</li>
+</ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
 <li><code>PyPSA.to_datarecord</code> refuses a time series whose column names no
@@ -1299,7 +1328,7 @@ SPDX-License-Identifier: CC-BY-4.0
   running out of memory on a full-resolution network.</li>
 </ul>
 <h2 id="v010a3-2026-12-01">v0.1.0a3 (2026-12-01)<a class="headerlink" href="#v010a3-2026-12-01" title="Permanent link">&para;</a></h2>
-<h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
+<h3 id="changed_1">Changed<a class="headerlink" href="#changed_1" title="Permanent link">&para;</a></h3>
 <ul>
 <li>Breaking: the PyPSA tool writes each GlobalConstraint as a label of the
   dimension <code>global_constraint</code>, no longer of <code>entity</code>, and <code>GlobalConstraint</code>
@@ -1638,7 +1667,7 @@ SPDX-License-Identifier: CC-BY-4.0
 <li><code>Record.prepare()</code> creates and commits a record's shared fold tables, so
   later reads are safe inside a transaction that may roll back.</li>
 </ul>
-<h3 id="changed_1">Changed<a class="headerlink" href="#changed_1" title="Permanent link">&para;</a></h3>
+<h3 id="changed_2">Changed<a class="headerlink" href="#changed_2" title="Permanent link">&para;</a></h3>
 <ul>
 <li>datarecord depends on the released mathspec 0.5.0a1 from PyPI, in place of
   a pinned git commit.</li>
