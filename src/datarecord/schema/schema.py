@@ -34,7 +34,7 @@ from duckdb import ConstantExpression as lit
 from duckdb import DuckDBPyConnection, DuckDBPyRelation, Expression, sqltypes
 from duckdb import StarExpression as star
 from duckdb.sqltypes import DuckDBPyType
-from mathspec._expression_parser import NAME
+from mathspec._grammar import NAME
 from pydantic import Field, field_validator, model_validator
 
 from datarecord.duck import empty_relation, fn
