@@ -34,7 +34,6 @@ from duckdb import ConstantExpression as lit
 from duckdb import DuckDBPyConnection, DuckDBPyRelation, Expression, sqltypes
 from duckdb import StarExpression as star
 from duckdb.sqltypes import DuckDBPyType
-from mathspec._expression_parser import NAME
 from pydantic import Field, field_validator, model_validator
 
 from datarecord.duck import empty_relation, fn
@@ -115,10 +114,13 @@ Notes
 """
 
 
+NAME = r"[a-zA-Z_][a-zA-Z0-9_]*"
+
+
 def _misnamed(name: str) -> str | None:
     """Why `name` cannot be a declared dimension, field or attribute, if so.
 
-    mathspec's `NAME` is the rule, since an expression must be able to write
+    `NAME` copies mathspec's rule, since an expression must be able to write
     the name; it also keeps a dimension's name usable unquoted in the fold's shared
     table names (`_fold_name`).
     """
