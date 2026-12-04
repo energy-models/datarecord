@@ -13,6 +13,8 @@ All notable changes to datarecord are documented here. The format follows
 
 ### Fixed
 
+- datarecord imports with mathspec's main branch, which removed the private
+  module `mathspec._expression_parser`. The name rule is now datarecord's own.
 - `PyPSA.to_datarecord` refuses a time series whose column names no
   component of its own type, naming the type, the attribute and the columns.
   A column named like another type's component was written onto that
