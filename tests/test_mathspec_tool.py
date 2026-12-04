@@ -15,7 +15,7 @@ from datarecord.mutable import WorkingRecord
 from datarecord.protocols import Flags
 from datarecord.schema.schema import Schema
 from datarecord.schema.specs import AttributeSpec, Dimension, PropertySpec
-from datarecord.tools.mathspec import fragment, tables
+from datarecord.tools.mathspec import fragment, tables, widened
 from tests.fixtures import empty_root
 
 
@@ -229,3 +229,52 @@ def test_tables_split_off_a_curve(read):
         ("s", 1): 10.0,
     }
     assert read["breakpoint"].column("breakpoint").to_pylist() == [0, 1]
+
+
+RESULTS = {
+    "given": SPEC["given"],
+    "dimensions": {"scenario": {}, "entity": {}, "committable": {"dtype": "str"}},
+    "relations": {
+        "committable_entity": {
+            "key": "committable",
+            "values": "entity",
+            "missing": "absent",
+        }
+    },
+    "variables": {
+        "x": {"dims": ["scenario", "entity"]},
+        "status": {"dims": ["scenario", "committable"], "domain": "binary"},
+    },
+    "constraints": {
+        "x_upper": {"dims": ["scenario", "entity"], "expression": "x <= p_nom"}
+    },
+}
+
+
+def test_widened_holds_what_a_program_adds(module_store, record, tmp_path):
+    program = mathspec.to_spec(RESULTS).program
+    uri = str(tmp_path / "widened")
+    written = WorkingRecord(module_store.workspace.write(widened(record, program), uri))
+    schema = written.schema
+    assert schema.dimensions["committable"].dtype == "str"
+    assert schema.properties["committable"]["entity"].one_of == "entity"
+    assert {n: set(schema.dimensions_of(n)) for n in ("x", "status", "x_upper")} == {
+        "x": {"scenario", "entity"},
+        "status": {"scenario", "committable"},
+        "x_upper": {"scenario", "entity"},
+    }
+    held = ("scenario", "entity", "value")
+    assert set(written.attributes["p_nom"].project(*held).fetchall()) == set(
+        record.attributes["p_nom"].project(*held).fetchall()
+    )
+
+
+def test_widened_refuses_to_replace_an_attribute_that_holds_rows(record):
+    spec = {
+        **RESULTS,
+        "given": {},
+        "variables": {"p_nom": {"dims": ["scenario", "entity"]}},
+    }
+    spec.pop("constraints")
+    with pytest.raises(ValueError, match="p_nom"):
+        widened(record, mathspec.to_spec(spec).program)
