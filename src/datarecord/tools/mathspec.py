@@ -17,6 +17,9 @@ carry a curve also declares `<name>_breakpoint` (the abscissae) and
 `<name>_curve` (the ordinates) over its dimensions and `breakpoint`, the
 position of a corner in its curve.
 
+`widened` goes the other way: a record whose schema also declares what a
+program adds, so a run's results are set back into it under their own names.
+
 Notes
 -----
 - [the schema](https://energy-models.github.io/datarecord/reference/schema/)
@@ -34,7 +37,8 @@ from duckdb import ConstantExpression as lit
 from duckdb import row_number, sqltypes
 
 from datarecord.duck import ex_all, values_relation
-from datarecord.protocols import Flags
+from datarecord.protocols import Flags, Relations
+from datarecord.schema.schema import Schema
 from datarecord.schema.specs import AttributeSpec, Dimension, PropertySpec
 from datarecord.settle import settle
 
@@ -46,7 +50,6 @@ if TYPE_CHECKING:
     from mathspec.program import Program
 
     from datarecord.protocols import RecordLike
-    from datarecord.schema.schema import Schema
 
 BREAKPOINT = "breakpoint"
 
@@ -112,7 +115,8 @@ def tables(record: RecordLike, program: Program) -> dict[str, pa.Table]:
         entries read take one name.
     """
     schema = record.schema
-    entries = _entries(schema, {*program.relations, *program.parameters})
+    read = {*program.relations, *program.parameters} - set(program.dimensions)
+    entries = _entries(schema, read)
     flags = record.flags()
     out: dict[str, pa.Table] = {}
     for name in program.dimensions:
@@ -125,6 +129,103 @@ def tables(record: RecordLike, program: Program) -> dict[str, pa.Table]:
             table = _table(record, name, entries[name], program, flags)
             out[name] = table.to_arrow_table()
     return out
+
+
+def widened(record: RecordLike, program: Program) -> RecordLike:
+    """`record`, its schema also declaring what `program` adds, ready for `Workspace.write`.
+
+    A dimension `program` declares and the schema lacks is added, with its
+    members where it has them. A relation `<key>_<value>` between two
+    dimensions that are no multi-dimensions is the property `key.value`. Each
+    variable and constraint is a float attribute over its dims, for its
+    solution and its dual, replacing an attribute of that name that holds no
+    rows.
+
+    Raises
+    ------
+    ValueError
+        Where a result would replace an attribute that holds rows.
+
+    Notes
+    -----
+    - [compatibility](https://energy-models.github.io/datarecord/reference/schema/#compatibility)
+    """
+    schema = record.schema
+    results = {**program.variables, **program.constraints}
+    replaced = sorted(results.keys() & schema.attributes.keys())
+    stored = record.attributes
+    held = [n for n in replaced if n in stored and stored[n].limit(1).fetchall()]
+    if held:
+        msg = f"the record holds rows of {held}, which results of the same name would replace"
+        raise ValueError(msg)
+    dimensions = dict(schema.dimensions)
+    for name, dim in program.dimensions.items():
+        if name not in dimensions:
+            dimensions[name] = (
+                Dimension(over={m: m for m in dim.over})
+                if dim.over
+                else Dimension(dtype=dim.dtype)
+            )
+    properties = {subject: dict(specs) for subject, specs in schema.properties.items()}
+    for name, relation in program.relations.items():
+        pair = _pair(name, relation.key, relation.values, dimensions)
+        if pair is not None and pair[1] not in properties.get(pair[0], {}):
+            properties.setdefault(pair[0], {})[pair[1]] = PropertySpec(one_of=pair[1])
+    attributes = {n: a for n, a in schema.attributes.items() if n not in replaced}
+    for name, entry in results.items():
+        attributes[name] = AttributeSpec(dtype="float", dims=frozenset(entry.dims))
+    wider = Schema(
+        **{
+            **schema.model_dump(),
+            "dimensions": dimensions,
+            "properties": properties,
+            "attributes": attributes,
+        }
+    )
+    return _Widened(record, wider, frozenset(replaced))
+
+
+def _pair(
+    name: str,
+    key: tuple[str, ...],
+    values: tuple[str, ...],
+    dimensions: dict[str, Dimension],
+) -> tuple[str, str] | None:
+    """The subject and property relation `name` is held as, None where a record cannot hold it."""
+    if len(key) != 1 or len(values) != 1 or name != f"{key[0]}_{values[0]}":
+        return None
+    if any(dimensions[d].over for d in (*key, *values)):
+        return None
+    return key[0], values[0]
+
+
+@dataclass(frozen=True)
+class _Widened:
+    """A `RecordLike` read as its `record`, under the wider `schema`, without the attributes `replaced`."""
+
+    record: RecordLike
+    schema: Schema
+    replaced: frozenset[str]
+
+    @property
+    def con(self) -> Any:
+        return self.record.con
+
+    @property
+    def dimensions(self) -> Relations:
+        return self.record.dimensions
+
+    @property
+    def properties(self) -> Relations:
+        return self.record.properties
+
+    @property
+    def attributes(self) -> Relations:
+        held = self.record.attributes
+        return {n: held[n] for n in held if n not in self.replaced}
+
+    def flags(self, **categories: Any) -> dict[str, Flags]:
+        return self.record.flags(**categories)
 
 
 def _entries(schema: Schema, names: Collection[str] | None) -> dict[str, _Entry]:
