@@ -695,7 +695,7 @@ def _listed(members: Index) -> DuckDBPyRelation:
 
 def _assign_static(
     members: Index,
-    attributes: Mapping[str, tuple[DuckDBPyRelation, Flags]],
+    attributes: Mapping[str, AttributePlan],
     keys: Sequence[str],
     levels: Sequence[str],
     scenarios: pd.Index | None,
@@ -711,7 +711,7 @@ def _assign_static(
     - [flags](https://energy-models.github.io/datarecord/reference/record/#flags)
     """
     picked = {
-        attr: long for attr, (long, flags) in attributes.items() if _static_held(flags)
+        attr: held.rows for attr, held in attributes.items() if _static_held(held.flags)
     }
     frame = _left_join_values(members.rel, picked, keys, levels, con)
     if scenarios is not None:
@@ -792,6 +792,8 @@ def _series_frame(
     snapshots: Index,
     members: Index,
     static_index: pd.Index,
+    holders: pd.Index | None,
+    call: str,
 ) -> pd.DataFrame:
     """Scatter long series rows into the float `n.snapshots x static_index` frame, NaN where no row is.
 
@@ -801,13 +803,48 @@ def _series_frame(
     snapshot and of its member by `keys`, so a name never becomes an SQL
     identifier. A row's snapshot is matched by the levels of `snapshots`, and
     its member by `members`, whose entries are `static_index`'s.
+
+    The columns are `holders` where given, so `rows` is read once, and else
+    the members `rows` names, read in a pass of their own. `call` opens the
+    message of a `ValueError` where `holders` names no member of
+    `static_index`, a row is at a member outside `holders`, or a holder has
+    no row.
     """
-    present = _present(rows, members.rel, keys)
     levels = list(snapshots.index.names)
-    wide = _scatter(rows, members.rel, keys, snapshots, levels, present)
+    if holders is None:
+        present = _present(rows, members.rel, keys)
+    else:
+        present = _declared(holders, static_index, call)
+    wide, seen = _scatter(
+        rows, members.rel, keys, snapshots, levels, present, static_index, call
+    )
+    if holders is not None and not seen.all():
+        msg = (
+            f"{call} declares holders {_some(static_index[present[~seen] - 1])} "
+            f"that no row of the column is at; declare only the members with "
+            f"a series"
+        )
+        raise ValueError(msg)
     return pd.DataFrame(
         wide, index=snapshots.index, columns=static_index[present - 1], copy=False
     )
+
+
+def _declared(holders: pd.Index, static_index: pd.Index, call: str) -> np.ndarray:
+    """The sorted `_pos` of each of `holders` in `static_index`, raising where one is not in it."""
+    at = static_index.get_indexer(holders)
+    if (at < 0).any():
+        msg = (
+            f"{call} declares holders {_some(holders[at < 0])} that are no "
+            f"member in `n`; declare members of the type only"
+        )
+        raise ValueError(msg)
+    return np.unique(at) + 1
+
+
+def _some(entries: pd.Index) -> list:
+    """The first three of `entries`, for a message."""
+    return entries[:3].tolist()
 
 
 def _present(
@@ -826,17 +863,22 @@ def _scatter(
     snapshots: Index,
     levels: Sequence[str],
     present: np.ndarray,
-) -> np.ndarray:
-    """`rows` placed into a float array of a row per snapshot and a column per `present`, NaN where no row is.
+    static_index: pd.Index,
+    call: str,
+) -> tuple[np.ndarray, np.ndarray]:
+    """`rows` placed into a float array of a row per snapshot and a column per `present`, NaN where no row is, and whether each column received a row.
 
     The array is allocated first and the rows are scattered into it batch by
     batch, so it holds about the array and one batch, not every row's
-    positions beside it. A row's member is matched in `columns` by `keys`,
-    and its snapshot by `levels`.
+    positions beside it. A row's member is matched in `columns`, whose
+    `_pos` index `static_index` from 1, by `keys`, and its snapshot by
+    `levels`. A row at a member outside `present` raises `ValueError`,
+    `call` opening the message.
     """
-    slot = np.zeros(present.max(initial=0) + 1, dtype=np.int64)
+    slot = np.full(len(static_index) + 1, -1, dtype=np.int64)
     slot[present] = np.arange(len(present))
     wide = np.full((len(snapshots.index), len(present)), np.nan)
+    seen = np.zeros(len(present), dtype=bool)
     stamps = snapshots.rel.set_alias("s")
     placed = (
         rows.set_alias("r")
@@ -846,8 +888,17 @@ def _scatter(
     )
     for batch in placed.to_arrow_reader():
         pos, column, value = (a.to_numpy() for a in batch.columns)
-        wide[pos - 1, slot[column]] = value
-    return wide
+        at = slot[column]
+        if (at < 0).any():
+            outside = static_index[np.unique(column[at < 0]) - 1]
+            msg = (
+                f"{call} finds rows at {_some(outside)}, which are no declared "
+                f"holder; declare every member with a series"
+            )
+            raise ValueError(msg)
+        wide[pos - 1, at] = value
+        seen[at] = True
+    return wide, seen
 
 
 # -- build -------------------------------------------------------------------
@@ -2143,6 +2194,37 @@ def _shared_across_scenarios(rows: pd.DataFrame) -> pd.DataFrame:
 
 
 @dataclass(frozen=True, eq=False, repr=False)
+class AttributePlan:
+    """One PyPSA column of a `ComponentPlan`: its long rows, their flags, and the members with a series of it, where known.
+
+    Attributes
+    ----------
+    rows
+        A row carries `entity`, `scenario` where the network is stochastic,
+        a column per level of `NetworkPlan.snapshots`, and `value`. A row
+        NULL in every level is the member's static value, which overrides a
+        `members` column of the name, and a row with every level set a value
+        at its snapshot.
+    flags
+        The rows' flags, of which `NetworkPlan` reads whether `snapshot` is
+        in `varies` and in `broadcast`.
+    holders
+        The members with a series of the column, as `NetworkPlan.holders`
+        returns them, so `NetworkPlan.add_series` reads `rows` once. `None`
+        where unknown, and `add_series` then reads `rows` twice: once for the
+        members that hold a row, once to place the values.
+
+    Notes
+    -----
+    - [transforming a plan](https://energy-models.github.io/datarecord/reference/tools/#transforming-a-plan)
+    """
+
+    rows: DuckDBPyRelation
+    flags: Flags
+    holders: pd.Index | None = None
+
+
+@dataclass(frozen=True, eq=False, repr=False)
 class ComponentPlan:
     """One component type of a `NetworkPlan`: its members and the long rows of each PyPSA column read from an attribute.
 
@@ -2154,12 +2236,7 @@ class ComponentPlan:
         stochastic, and the static columns under PyPSA's names, each port's
         bus and per-port value among them (`bus0`, `efficiency2`).
     attributes
-        PyPSA's column -> its long rows and their flags. A row carries
-        `entity`, `scenario` where the network is stochastic, a column per
-        level of `NetworkPlan.snapshots`, and `value`. A row NULL in every
-        level is the member's static value, which overrides a `members`
-        column of the name, and a row with every level set a value at its
-        snapshot.
+        PyPSA's column -> its `AttributePlan`.
 
     Notes
     -----
@@ -2167,7 +2244,7 @@ class ComponentPlan:
     """
 
     members: DuckDBPyRelation
-    attributes: Mapping[str, tuple[DuckDBPyRelation, Flags]]
+    attributes: Mapping[str, AttributePlan]
 
 
 @dataclass(frozen=True)
@@ -2212,7 +2289,7 @@ class _PlanForm:
     def component(
         self,
         static: DuckDBPyRelation,
-        attributes: Mapping[str, tuple[DuckDBPyRelation, Flags]],
+        attributes: Mapping[str, AttributePlan],
         exact: Container[str],
     ) -> tuple[ComponentPlan, Index]:
         """The plan of `static`'s members, in `_pos` order, and of the rows of `attributes` that name one of them, with its member table.
@@ -2231,11 +2308,13 @@ class _PlanForm:
         )
         whole = self.scenarios is None or SCENARIO not in static.columns
         attributes = {
-            column: (
-                self._rows(long, None if whole and column in exact else listed.rel),
-                flags,
+            column: AttributePlan(
+                self._rows(
+                    held.rows, None if whole and column in exact else listed.rel
+                ),
+                held.flags,
             )
-            for column, (long, flags) in attributes.items()
+            for column, held in attributes.items()
         }
         return ComponentPlan(_listed(listed), MappingProxyType(attributes)), listed
 
@@ -2457,6 +2536,18 @@ class NetworkPlan:
         """
         self._tables.close()
 
+    def scratch(self, rel: DuckDBPyRelation) -> DuckDBPyRelation:
+        """`rel`, a relation on `con`, copied into a temporary table on the plan's tables and read as one.
+
+        `close` drops the table with the plan's own, so the relation returned
+        is valid until the plan, or the plan it was made from, closes.
+
+        Notes
+        -----
+        - [transforming a plan](https://energy-models.github.io/datarecord/reference/tools/#transforming-a-plan)
+        """
+        return self._tables.enter_context(scratch_table(self.con, rel))
+
     def replace(self, **changes: Any) -> NetworkPlan:
         """A variant of the plan with `changes`, on the plan's tables, valid until the plan closes.
 
@@ -2483,13 +2574,21 @@ class NetworkPlan:
             The types that change, each to its new `ComponentPlan`, or to
             `None` where the variant holds no member of it. The types left out
             keep the plan's.
+        attributes : Mapping of str to Mapping
+            The types whose attributes change, each to a mapping of PyPSA's
+            column to its `AttributePlan`, or to `None` to remove the
+            column. The columns left out keep the plan's, and the type keeps
+            its member table.
 
         Raises
         ------
         TypeError
             If a keyword is none of the above.
+        KeyError
+            If `attributes` names a type the plan holds no member of.
         ValueError
-            If `snapshots` is indexed by other levels than the plan's.
+            If `snapshots` is indexed by other levels than the plan's, or
+            `components` and `attributes` both name a type.
 
         Notes
         -----
@@ -2518,6 +2617,21 @@ class NetworkPlan:
             )
         scenarios = self._scenarios
         retabled: Mapping[str, ComponentPlan | None] = changes.get("components", {})
+        patched: Mapping[str, Mapping[str, AttributePlan | None]] = changes.get(
+            "attributes", {}
+        )
+        if unheld := sorted(patched.keys() - self._components.keys()):
+            msg = (
+                f"`replace(attributes=...)` names {unheld}, which the plan holds no "
+                f"member of; add a type with `components`"
+            )
+            raise KeyError(msg)
+        if both := sorted(patched.keys() & retabled.keys()):
+            msg = (
+                f"`replace` names {both} in both `components` and `attributes`; "
+                f"give the type's attributes in its `ComponentPlan`"
+            )
+            raise ValueError(msg)
         if "scenarios" in changes:
             weights = changes["scenarios"]
             scenarios = (
@@ -2543,6 +2657,13 @@ class NetworkPlan:
             components[ctype] = ComponentPlan(
                 _listed(listed[ctype]), planned.attributes
             )
+        for ctype, columns in patched.items():
+            planned = components[ctype]
+            merged = {**planned.attributes, **columns}
+            attributes = {c: held for c, held in merged.items() if held is not None}
+            components[ctype] = ComponentPlan(
+                planned.members, MappingProxyType(attributes)
+            )
         return NetworkPlan(
             snapshots,
             periods,
@@ -2553,7 +2674,7 @@ class NetworkPlan:
             listed,
             self._record,
             tables,
-            self._changed.union(retabled),
+            self._changed.union(retabled, patched),
             self._spanned and "snapshots" not in changes,
         )
 
@@ -2576,8 +2697,8 @@ class NetworkPlan:
         return {
             ctype: tuple(
                 column
-                for column, (_, flags) in planned.attributes.items()
-                if SNAPSHOT in flags.varies
+                for column, held in planned.attributes.items()
+                if SNAPSHOT in held.flags.varies
             )
             for ctype, planned in self._components.items()
         }
@@ -2680,7 +2801,7 @@ class NetworkPlan:
         keys = self._keys
         registered = _registered(ctype, column)
         held = planned.attributes.get(column)
-        rows = held[0] if held is not None and _static_held(held[1]) else None
+        rows = held.rows if held is not None and _static_held(held.flags) else None
         own = [column] if column in planned.members.columns else []
         if (registered is None and rows is None and not own) or (
             registered is not None and not registered["static"]
@@ -2714,13 +2835,19 @@ class NetworkPlan:
         of an output: `network` then gives every member a column, at the
         default where it holds no row.
 
+        Where the column's `AttributePlan` declares `holders`, the members
+        among them, read without a query.
+
         Raises
         ------
         KeyError
             If the plan holds no member of `ctype`, or `ctype` no `column`.
         """
-        rows = self.series(ctype, column)
+        declared = self._components[ctype].attributes[column].holders
         listed = self._listed[ctype]
+        if declared is not None:
+            return listed.index[listed.index.isin(declared)]
+        rows = self.series(ctype, column)
         return listed.index[_present(rows, listed.rel, self._keys) - 1]
 
     def verify(self, *, scan_series: bool = False) -> Requirements:
@@ -2769,10 +2896,10 @@ class NetworkPlan:
         }
         repeated: set[tuple[str, str]] = set()
         if scan_series:
-            for column, (rows, _) in planned.attributes.items():
-                if _unmatched(rows, listed, keys):
+            for column, attribute in planned.attributes.items():
+                if _unmatched(attribute.rows, listed, keys):
                     dangling.add((ctype, column))
-                if _repeated(rows, [*keys, *self._levels]):
+                if _repeated(attribute.rows, [*keys, *self._levels]):
                     repeated.add((ctype, column))
         return Requirements(
             attributes=frozenset(missing),
@@ -2872,12 +2999,19 @@ class NetworkPlan:
     def add_series(self, n: pypsa.Network, ctype: str, column: str) -> None:
         """Add `ctype`'s series of `column` to `n`, which holds `ctype`'s static frame: the rows of `series`, placed.
 
+        Where the column's `AttributePlan` declares `holders`, `add_series`
+        reads the rows once and the frame's columns are the holders. Without
+        them, it reads the rows twice.
+
         Raises
         ------
         KeyError
             If the plan holds no member of `ctype`, or `ctype` no `column`.
         ValueError
-            If `n` holds no member of `ctype`, or a series of `column` already.
+            If `n` holds no member of `ctype`, or a series of `column`
+            already. With `holders`, also if a holder is no member of `ctype`
+            in `n`, a row is at a member outside `holders`, or a holder has no
+            row.
 
         Notes
         -----
@@ -2903,7 +3037,15 @@ class NetworkPlan:
             snapshots = _held_as(n.snapshots, self._snapshots, scratch, self.con)
             entries = c.static.index.set_names(keys)
             members = _held_as(entries, self._listed[ctype], scratch, self.con)
-            wide = _series_frame(rows, keys, snapshots, members, c.static.index)
+            wide = _series_frame(
+                rows,
+                keys,
+                snapshots,
+                members,
+                c.static.index,
+                self._components[ctype].attributes[column].holders,
+                f"`add_series(n, {ctype!r}, {column!r})`",
+            )
         if wide.columns.empty:
             n._import_series_from_df(wide, ctype, column)
         else:
@@ -2914,8 +3056,8 @@ class NetworkPlan:
         untimed = _untimed_rows(self._levels)
         repeated = sorted(
             column
-            for column, (long, _) in self._components[ctype].attributes.items()
-            if _repeated(long.filter(untimed), self._keys)
+            for column, held in self._components[ctype].attributes.items()
+            if _repeated(held.rows.filter(untimed), self._keys)
         )
         if repeated:
             msg = (
@@ -2930,14 +3072,14 @@ class NetworkPlan:
         `IS NOT NULL` on each level, not a negated `_untimed_rows`, which DuckDB
         estimates at a fifth of the rows rather than by the column's NULLs.
         """
-        long, _ = self._components[ctype].attributes[column]
+        long = self._components[ctype].attributes[column].rows
         timed = ex_all(col(level).isnotnull() for level in self._levels)
         return long.filter(timed & col("value").isnotnull())
 
 
 #: The keywords `NetworkPlan.replace` takes.
 _REPLACEABLE = frozenset(
-    {"snapshots", "periods", "scenarios", "meta", "shapes", "components"}
+    {"snapshots", "periods", "scenarios", "meta", "shapes", "components", "attributes"}
 )
 
 
@@ -3240,7 +3382,7 @@ class PyPSATool(Tool):
         static = _keyed_as_entity(_empty_for_none(labels), dim).project(star(), _POS)
         over = {**settled, dim: labels}
         attributes = {
-            attr: (
+            attr: AttributePlan(
                 _keyed_as_entity(
                     self.schema.resolve(
                         record, ctype, attr, over, flagged, filter=False
@@ -3289,7 +3431,7 @@ class PyPSATool(Tool):
         static = _collapse_connections(static, read.connections, ctype, con)
         over_entity = [a for a in schema.attributes if schema.addresses(a, ENTITY)]
         carried = _taken(schema, ctype, over_entity)
-        attributes: dict[str, tuple[DuckDBPyRelation, Flags]] = {}
+        attributes: dict[str, AttributePlan] = {}
         exact: set[str] = set()
         for attr in carried:
             if attr not in flagged:
@@ -3307,7 +3449,7 @@ class PyPSATool(Tool):
             else:
                 ports = {_INTERNAL_COLUMNS.get(attr, attr): (None, long)}
             for column, (_, rows) in ports.items():
-                attributes[column] = (rows, flags)
+                attributes[column] = AttributePlan(rows, flags)
                 if mapped.compute is None and mapped.source[0] in alone:
                     exact.add(column)
         return form.component(static, attributes, exact)

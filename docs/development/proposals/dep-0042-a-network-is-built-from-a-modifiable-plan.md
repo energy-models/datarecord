@@ -32,7 +32,7 @@ A read-only plan gives the caller each series as a relation, but leaves it to bu
 @dataclass(frozen=True)
 class ComponentPlan:
     members: DuckDBPyRelation
-    attributes: Mapping[str, tuple[DuckDBPyRelation, Flags]]
+    attributes: Mapping[str, AttributePlan]  # rows, flags, holders
 
 
 class NetworkPlan:  # frozen, and a context manager

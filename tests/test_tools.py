@@ -29,6 +29,7 @@ from datarecord.schema.specs import Dimension, PropertySpec
 from datarecord.tools.base import Requirements, Schema, UnsupportedRecordError
 from datarecord.tools.pypsa import (
     CTYPE,
+    AttributePlan,
     ComponentPlan,
     NetworkPlan,
     PyPSA,
@@ -4222,8 +4223,11 @@ def _merged(
         on_buses = [c for c in frame if re.fullmatch(r"bus\d*", c)]
         frame[on_buses] = frame[on_buses].replace(buses)
         attributes = {
-            column: (_regrouped(con, rows, grouped, plan.snapshots.index.names), f)
-            for column, (rows, f) in planned.attributes.items()
+            column: AttributePlan(
+                _regrouped(con, held.rows, grouped, plan.snapshots.index.names),
+                held.flags,
+            )
+            for column, held in planned.attributes.items()
         }
         components[ctype] = ComponentPlan(
             con.from_df(frame.drop_duplicates("entity")), attributes
@@ -4240,10 +4244,26 @@ def _changed(plan: NetworkPlan, ctype: str, **changes) -> NetworkPlan:
 
 def _with_rows(plan: NetworkPlan, ctype: str, column: str, sql: str) -> NetworkPlan:
     """`plan` with the rows of `ctype`'s `column` and those `sql` selects from them as `_rows`."""
-    _rows, flags = plan.components[ctype].attributes[column]
+    held = plan.components[ctype].attributes[column]
+    _rows = held.rows
     rows = _rows.union(plan.con.sql(sql))
-    attributes = {**plan.components[ctype].attributes, column: (rows, flags)}
+    attributes = {
+        **plan.components[ctype].attributes,
+        column: AttributePlan(rows, held.flags),
+    }
     return _changed(plan, ctype, attributes=attributes)
+
+
+def _holders_declared(plan: NetworkPlan) -> dict[str, dict[str, AttributePlan]]:
+    """Each series column of `plan` with its rows and flags, and the holders `plan` finds."""
+    declared: dict[str, dict[str, AttributePlan]] = {}
+    for ctype, columns in plan.series_columns.items():
+        held = plan.components[ctype].attributes
+        declared[ctype] = {
+            column: replace(held[column], holders=plan.holders(ctype, column))
+            for column in columns
+        }
+    return declared
 
 
 def _with_members(plan: NetworkPlan, ctype: str, sql: str) -> NetworkPlan:
@@ -5095,12 +5115,23 @@ class TestNetworkPlan:
                 1,
             ),
             (
+                "single_revision",
+                lambda p: {
+                    "attributes": {
+                        "Generator": {
+                            "p_max_pu": p.components["Generator"].attributes["p_max_pu"]
+                        }
+                    }
+                },
+                0,
+            ),
+            (
                 "stochastic_revision",
                 lambda p: {"scenarios": p.scenarios / p.scenarios.sum()},
                 lambda p: 1 + len(p.components),
             ),
         ],
-        ids=["meta", "snapshots", "type removed", "type", "scenarios"],
+        ids=["meta", "snapshots", "type removed", "type", "attributes", "scenarios"],
     )
     def test_a_variant_makes_tables_only_for_what_changes(
         self, request, revision, changes, made
@@ -5132,6 +5163,125 @@ class TestNetworkPlan:
             ], "Bus keeps its place, first"
             assert variant.network(series=False).c.Load.static.empty
 
+    def test_attributes_change_only_the_columns_named(self, single_revision):
+        """A column named takes its new rows, of which `series` leaves out one of no member, `None` removes a column, and the others keep their place."""
+        with PyPSA.plan(single_revision.record) as plan:
+            planned = plan.components["Generator"].attributes
+            held = planned["p_max_pu"]
+            ghost = held.rows.limit(1).project("'ghost' AS entity, snapshot, value")
+            variant = plan.replace(
+                attributes={
+                    "Generator": {
+                        "p_max_pu": AttributePlan(held.rows.union(ghost), held.flags),
+                        "p_nom": None,
+                    }
+                }
+            )
+
+            assert list(variant.components["Generator"].attributes) == [
+                column for column in planned if column != "p_nom"
+            ], "the other columns keep their place"
+            assert sorted(variant.series("Generator", "p_max_pu").fetchall()) == (
+                sorted(plan.series("Generator", "p_max_pu").fetchall())
+            ), "a row of no member is left out"
+
+    def test_a_scratch_table_lasts_as_long_as_the_plan(self, single_revision):
+        """`scratch` copies a relation into a table, which a variant reads as an attribute's rows and `close` drops with the plan's."""
+        con = single_revision.record.con
+        before = scratch_tables(con)
+        with PyPSA.plan(single_revision.record) as plan:
+            planned = plan.components["Generator"].attributes["p_max_pu"]
+            held = plan.replace(meta=plan.meta).scratch(planned.rows)
+            variant = plan.replace(
+                attributes={
+                    "Generator": {"p_max_pu": AttributePlan(held, planned.flags)}
+                }
+            )
+
+            assert len(held) == len(planned.rows) > 0
+            pd.testing.assert_frame_equal(
+                variant.network().c.Generator.dynamic["p_max_pu"],
+                plan.network().c.Generator.dynamic["p_max_pu"],
+            )
+
+        assert scratch_tables(con) == before, "`close` drops the scratch table"
+        with pytest.raises(duckdb.CatalogException):
+            held.fetchall()
+
+    @pytest.mark.parametrize(
+        ("declared", "passes"), [(True, 1), (False, 2)], ids=["holders", "no holders"]
+    )
+    def test_declared_holders_read_a_column_once(
+        self, single_revision, declared, passes
+    ):
+        """With its holders declared, `add_series` evaluates a changed column's rows in one pass, as fetching its `series` does, and builds the frame it builds without them, which reads the rows twice."""
+        con = single_revision.record.con
+        read: list[float] = []
+
+        def counted(value: float) -> float:
+            read.append(value)
+            return value
+
+        double = duckdb.sqltypes.DOUBLE
+        con.create_function("counted", counted, [double], double, side_effects=True)
+        try:
+            with PyPSA.plan(single_revision.record) as plan:
+                planned = plan.components["Generator"].attributes["p_max_pu"]
+                holders = plan.holders("Generator", "p_max_pu")
+                tallied = planned.rows.project("* REPLACE (counted(value) AS value)")
+                held = AttributePlan(
+                    tallied, planned.flags, holders if declared else None
+                )
+                variant = plan.replace(attributes={"Generator": {"p_max_pu": held}})
+                n = variant.network(series=False)
+                variant.series("Generator", "p_max_pu").fetchall()
+                once = len(read)
+                read.clear()
+                variant.add_series(n, "Generator", "p_max_pu")
+                expected = plan.network().c.Generator.dynamic["p_max_pu"]
+        finally:
+            con.remove_function("counted")
+
+        assert len(read) == passes * once > 0, f"{passes} pass over the series rows"
+        pd.testing.assert_frame_equal(n.c.Generator.dynamic["p_max_pu"], expected)
+        if declared:
+            assert variant.holders("Generator", "p_max_pu").equals(holders)
+
+    @pytest.mark.parametrize(
+        ("change", "match"),
+        [
+            (
+                lambda rows, holders: (rows, holders.append(pd.Index(["ghost"]))),
+                r"declares holders \['ghost'\] that are no member in `n`",
+            ),
+            (
+                lambda rows, holders: (rows, holders[1:]),
+                r"finds rows at \[.+\], which are no declared holder",
+            ),
+            (
+                lambda rows, holders: (
+                    rows.filter(f"entity <> '{holders[0]}'"),
+                    holders,
+                ),
+                r"declares holders \[.+\] that no row of the column is at",
+            ),
+        ],
+        ids=["holder of no member", "row of no holder", "holder of no row"],
+    )
+    def test_wrong_holders_are_refused(self, single_revision, change, match):
+        """`add_series` refuses a declared holder `n` lacks before it reads a row, a row outside the holders while it places them, and a holder without a row after."""
+        with PyPSA.plan(single_revision.record) as plan:
+            planned = plan.components["Generator"].attributes["p_max_pu"]
+            rows, holders = change(planned.rows, plan.holders("Generator", "p_max_pu"))
+            held = AttributePlan(rows, planned.flags, holders)
+            variant = plan.replace(attributes={"Generator": {"p_max_pu": held}})
+            n = variant.network(series=False)
+
+            with pytest.raises(
+                ValueError, match=r"`add_series\(n, 'Generator', 'p_max_pu'\)` " + match
+            ):
+                variant.add_series(n, "Generator", "p_max_pu")
+
     @pytest.mark.parametrize(
         ("change", "error", "match"),
         [
@@ -5146,21 +5296,38 @@ class TestNetworkPlan:
                 ValueError,
                 r"indexed by \['time'\], where the rows' snapshot columns",
             ),
+            (
+                lambda p: p.replace(attributes={"Widget": {}}),
+                KeyError,
+                r"names \['Widget'\], which the plan holds no member of",
+            ),
+            (
+                lambda p: p.replace(components={"Load": None}, attributes={"Load": {}}),
+                ValueError,
+                r"names \['Load'\] in both `components` and `attributes`",
+            ),
         ],
-        ids=["dataclasses.replace", "unknown keyword", "renamed levels"],
+        ids=[
+            "dataclasses.replace",
+            "unknown keyword",
+            "renamed levels",
+            "attributes of no type",
+            "type in both",
+        ],
     )
     def test_a_variant_is_made_by_replace_alone(
         self, single_revision, change, error, match
     ):
-        """`dataclasses.replace`, a keyword naming no property and snapshots whose levels name no column of the rows are refused."""
+        """`dataclasses.replace`, a keyword naming no property, snapshots whose levels name no column of the rows, attributes of a type the plan lacks, and a type named twice are refused."""
         with (
             PyPSA.plan(single_revision.record) as plan,
             pytest.raises(error, match=match),
         ):
             change(plan)
 
-    def test_series_steps_make_no_table(self, planned, monkeypatch):
-        """`add_series` places rows by the plan's own tables of snapshots and members, so no series column makes a table of its own."""
+    @pytest.mark.parametrize("declared", [False, True], ids=["plan", "holders"])
+    def test_series_steps_make_no_table(self, planned, monkeypatch, declared):
+        """`add_series` places rows by the plan's own tables of snapshots and members, so no series column makes a table of its own, with holders declared or not."""
         made = []
         create = duck.temp_table
 
@@ -5168,7 +5335,10 @@ class TestNetworkPlan:
             made.append(args[-1])
             return create(*args)
 
-        with PyPSA.plan(planned) as plan:
+        with PyPSA.plan(planned) as root:
+            plan = (
+                root.replace(attributes=_holders_declared(root)) if declared else root
+            )
             n = plan.network(series=False)
             monkeypatch.setattr(duck, "temp_table", counted)
             for ctype, columns in plan.series_columns.items():

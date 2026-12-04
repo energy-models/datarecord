@@ -330,6 +330,7 @@ A selection of one period gives `snapshot`.
 | `columns(ctype)`            | Each PyPSA column the plan reads from an attribute, with that attribute and its port                            |
 | `verify(scan_series=False)` | What `network` needs and the plan lacks ([checking a plan](#checking-a-plan))                                   |
 | `replace(**changes)`        | A variant of the plan ([transforming a plan](#transforming-a-plan))                                             |
+| `scratch(rel)`              | `rel` copied into a temporary table of the plan's, which `close` drops                                          |
 | `close()`                   | Drops the tables of the plan and of its variants                                                                |
 
 `series` takes PyPSA's column, so `series("Link", "efficiency2")` returns the Link's `efficiency` at port 2.
@@ -373,20 +374,24 @@ with PyPSA.plan(record) as plan:
     n = coarse.network()  # every other snapshot, each weighing twice
 ```
 
-`replace` takes `snapshots`, `periods`, `scenarios`, `meta`, `shapes` and `components`, each in the form the property returns.
+`replace` takes `snapshots`, `periods`, `scenarios`, `meta`, `shapes` and `components`, each in the form the property returns, and `attributes`.
 `components` maps only the types that change, each to a `ComponentPlan`, or to `None` for a type the variant has no member of.
+`attributes` maps a type to the columns that change, each to an `AttributePlan`, or to `None` to remove the column.
+The type keeps its members and every column you leave out.
 `replace` raises `TypeError` for any other keyword, so `dataclasses.replace(plan, ...)` raises too.
 It raises `ValueError` for `snapshots` whose index levels are named otherwise than the plan's, because those names are the snapshot columns of every attribute's rows.
+It raises `KeyError` where `attributes` names a type the plan has no member of, and `ValueError` where `components` names the type too.
 
 A variant shares the tables of the plan it came from, and `replace` makes tables only for what changes.
 It makes one for new `snapshots`, `periods` or `scenarios`, and one for each type in `components`, or for every type when the scenarios change.
+A type in `attributes` keeps the plan's member table.
 The `with` block of the plan from `PyPSA.plan`, or `close()` on any plan made from it, drops the tables of the plan and of every variant together.
 
 A `ComponentPlan` holds a type's `members` and `attributes`, which `network` reads as follows.
 
 - `members` has a row per member: `entity`, the member's PyPSA name, `scenario` where the network is stochastic, and the static columns under PyPSA's names, each port's bus and per-port value among them (`bus0`, `efficiency2`).
   `network` adds the members in row order.
-- `attributes` maps a PyPSA column to its long rows and their [flags](record.md#flags).
+- `attributes` maps a PyPSA column to an `AttributePlan` of its `rows`, their [flags](record.md#flags) and its `holders`.
   A row has `entity`, `scenario` where stochastic, a column per level of `snapshots`, and `value`.
   A row NULL in every level is the member's static value, and overrides a `members` column of the same name.
   A row with every level set is the value at its snapshot.
@@ -394,6 +399,10 @@ A `ComponentPlan` holds a type's `members` and `attributes`, which `network` rea
   A coordinate takes one row.
 - Of the flags, `network` reads only whether `snapshot` is in `varies` and in `broadcast`.
   `Flags(frozenset({"entity", "snapshot"}), frozenset({"snapshot"}))` suits any column, at the cost of one more scan.
+- `holders` is an index of the members with a series of the column, as `holders(ctype, column)` returns it, or `None`, the default.
+  With `holders`, `add_series` reads the rows once.
+  Without them, it reads the rows twice: once for the members with a row, then to place the values.
+  `add_series` raises `ValueError` where a holder is no member of the type, a row is at a member outside `holders`, or a holder has no row.
 
 A plan of a record holds only rows of the type's members, at most one per coordinate.
 `components` starts with Bus, then the other types the record holds as dimensions of their own, then the entity types.
@@ -405,27 +414,32 @@ To merge members of a type, hand back their merged statics as `members` from `co
 The rows of each attribute are then the plan's own rows of the members you keep, by an anti-join on your group map, `UNION ALL` the merged rows from a `GROUP BY` of the group and the snapshot levels.
 To merge a member's series with the static value of a member that has none, coalesce in SQL with `statics(ctype, column)`.
 `statics` reads only the plan's properties, so on a variant it returns what that variant's `network` places.
-A time aggregation replaces `snapshots` with the representatives and their weightings, and groups each attribute's rows by your snapshot map.
+A time aggregation replaces `snapshots` with the representatives and their weightings, and passes `attributes` with each series column's rows grouped by your snapshot map.
 `snapshot_keys` gives each snapshot the record's label at its levels, so a snapshot the record lacks matches no label of it.
 
 ```python
 with PyPSA.plan(record) as plan:
-    gens = ComponentPlan(plan.con.from_df(merged_generators), merged_rows)
-    merged = plan.replace(
-        snapshots=reps, components={"Generator": gens, "SubNetwork": None}
-    )
-    n = merged.network()
+    clusters = plan.scratch(plan.con.from_df(cluster_map))
+    attributes = {
+        ctype: {column: clustered(plan, ctype, column, clusters) for column in columns}
+        for ctype, columns in plan.series_columns.items()
+    }
+    coarse = plan.replace(snapshots=reps, attributes=attributes)
+    n = coarse.network()
 ```
 
-Here `merged_generators` is a frame of the merged statics, `merged_rows` maps each column to its regrouped rows and flags, and `reps` holds the representative snapshots with their weightings.
-`n` has the merged generators at the representative snapshots and no SubNetwork.
+Here `cluster_map` is a frame that maps each snapshot to its representative, and `reps` holds the representative snapshots with their weightings.
+`clustered` is your function that returns an `AttributePlan`: the column's static rows `UNION ALL` a `GROUP BY` of its `series` joined to `clusters`, the column's flags, and `plan.holders(ctype, column)`.
+A clustered member keeps its series, so the plan's holders are the variant's, and `network` reads each grouped column once.
+`n` has the plan's members, and each series at the representative snapshots.
 
 Every relation of a plan is on `con`, and stays valid until the plan closes.
 `replace` copies the `members` you hand in into a table, so the relation and what it reads may go once `replace` returns.
 It reads the `attributes` rows you hand in each time it reads a series or a static frame.
-A table those rows read, such as a `scratch_table` of yours, must stay while you read the variant, and a pandas frame stays alive with the relation made from it.
+A table those rows read must stay while you read the variant, and a pandas frame stays alive with the relation made from it.
+`scratch(rel)` copies `rel` into a temporary table on the plan's tables, which `close` drops with the plan's own, so the table lasts as long as the variant.
 DuckDB can underestimate the timed rows of a record, and a join of yours over them adds to that.
-Hand a relation back as it is, and where DuckDB needs its exact size, materialise a small result as a frame and put a large one in a `scratch_table`.
+Hand a relation back as it is, and where DuckDB needs its exact size, materialise a small result as a frame and put a large one in `scratch`.
 `to_datarecord(n, con, results_only=True, base=record)` takes a network a variant built, where each member and bus has a name of `record` and the snapshots are some of `record`'s.
 A merged member keeps the name of one of the members it merges.
 
@@ -462,6 +476,7 @@ The steps follow one order: `skeleton()` first, then `add_static(n, "Bus")`, the
 A step raises `ValueError` where `n` shows the order broken: another type's statics before Bus's, a series before its type's statics, or a type's statics or a series that `n` holds already.
 `add_static` leaves out a member named as one of PyPSA's standard types, which keeps the library's values.
 `add_series` places values by the plan's tables of snapshots and members, and where `n`'s snapshots or the type's members differ from the plan's, by a table of `n`'s for that call.
+Where the column's `AttributePlan` has `holders`, `add_series` reads its rows once, and otherwise twice.
 
 ```python
 with PyPSA.plan(record) as plan:
