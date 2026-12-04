@@ -30,6 +30,8 @@ All notable changes to datarecord are documented here. The format follows
   words and operator names.
 - The PyPSA tool takes a type's port names from `pypsa.components.port_table`
   where PyPSA has it, and no longer raises `AttributeError` on such a PyPSA.
+- `PyPSA.to_datarecord` stores `p_nom_set`, `s_nom_set` and `e_nom_set`
+  without the `scenario` dim, as PyPSA keeps them the same in every scenario.
 - `PyPSA.to_datarecord` refuses a time series whose column names no
   component of its own type, naming the type, the attribute and the columns.
   A column named like another type's component was written onto that
