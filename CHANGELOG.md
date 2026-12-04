@@ -11,6 +11,15 @@ All notable changes to datarecord are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- `datarecord.tools.mathspec`: `fragment(schema)` declares a record's
+  dimensions, relations and parameters as a mathspec fragment, so
+  `mathspec.merge` checks a spec's `given:` against the record.
+  `tables(record, program)` reads that spec's data off the record as Arrow
+  tables: rows settled, defaults filled where they differ from `missing:`,
+  multi-dimensions as member columns and curves apart.
+
 ### Fixed
 
 - The PyPSA tool takes a type's port names from `pypsa.components.port_table`
