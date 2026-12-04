@@ -4213,7 +4213,9 @@ def _merged(
     """
     con = plan.con
     groups = {"Bus": buses, "Generator": generators}
-    components: dict[str, ComponentPlan | None] = {"SubNetwork": None}
+    components: dict[str, ComponentPlan | None] = {
+        ctype: None for ctype in plan.components.keys() & {"SubNetwork"}
+    }
     for ctype, planned in plan.components.items():
         if ctype == "SubNetwork":
             continue
@@ -5147,14 +5149,10 @@ class TestNetworkPlan:
             )
 
     def test_components_change_only_the_types_named(self, single_revision):
-        """A type named with a plan keeps its place, `None` leaves the variant without the type and the plan with it, and a type the plan lacks stays absent."""
+        """A type named with a plan keeps its place, and `None` leaves the variant without the type and the plan with it."""
         with PyPSA.plan(single_revision.record) as plan:
             variant = plan.replace(
-                components={
-                    "Bus": plan.components["Bus"],
-                    "Load": None,
-                    "Widget": None,
-                }
+                components={"Bus": plan.components["Bus"], "Load": None}
             )
 
             assert "Load" in plan.components, "the plan is unchanged"
@@ -5302,6 +5300,16 @@ class TestNetworkPlan:
                 r"names \['Widget'\], which the plan holds no member of",
             ),
             (
+                lambda p: p.replace(components={"Widget": None}),
+                KeyError,
+                r"removes \['Widget'\], which the plan holds no member of",
+            ),
+            (
+                lambda p: p.replace(attributes={"Load": {"widget": None}}),
+                KeyError,
+                r"removes \[\('Load', 'widget'\)\], columns their types do not have",
+            ),
+            (
                 lambda p: p.replace(components={"Load": None}, attributes={"Load": {}}),
                 ValueError,
                 r"names \['Load'\] in both `components` and `attributes`",
@@ -5312,13 +5320,15 @@ class TestNetworkPlan:
             "unknown keyword",
             "renamed levels",
             "attributes of no type",
+            "removal of no type",
+            "removal of no column",
             "type in both",
         ],
     )
     def test_a_variant_is_made_by_replace_alone(
         self, single_revision, change, error, match
     ):
-        """`dataclasses.replace`, a keyword naming no property, snapshots whose levels name no column of the rows, attributes of a type the plan lacks, and a type named twice are refused."""
+        """`dataclasses.replace`, a keyword naming no property, snapshots whose levels name no column of the rows, attributes of a type the plan lacks, a removal of a type or column the plan lacks, and a type named twice are refused."""
         with (
             PyPSA.plan(single_revision.record) as plan,
             pytest.raises(error, match=match),

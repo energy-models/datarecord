@@ -2585,7 +2585,9 @@ class NetworkPlan:
         TypeError
             If a keyword is none of the above.
         KeyError
-            If `attributes` names a type the plan holds no member of.
+            If `attributes` names a type the plan holds no member of, or
+            `components` removes one. If `attributes` removes a column its
+            type does not have.
         ValueError
             If `snapshots` is indexed by other levels than the plan's, or
             `components` and `attributes` both name a type.
@@ -2632,6 +2634,29 @@ class NetworkPlan:
                 f"give the type's attributes in its `ComponentPlan`"
             )
             raise ValueError(msg)
+        gone = sorted(
+            ctype
+            for ctype, planned in retabled.items()
+            if planned is None and ctype not in self._components
+        )
+        if gone:
+            msg = (
+                f"`replace(components=...)` removes {gone}, which the plan holds "
+                f"no member of; remove only a type the plan holds"
+            )
+            raise KeyError(msg)
+        absent = sorted(
+            (ctype, column)
+            for ctype, columns in patched.items()
+            for column, held in columns.items()
+            if held is None and column not in self._components[ctype].attributes
+        )
+        if absent:
+            msg = (
+                f"`replace(attributes=...)` removes {absent}, columns their types "
+                f"do not have; remove only a column the type has"
+            )
+            raise KeyError(msg)
         if "scenarios" in changes:
             weights = changes["scenarios"]
             scenarios = (
@@ -2649,8 +2674,7 @@ class NetworkPlan:
         listed = dict(self._listed)
         for ctype, planned in retabled.items():
             if planned is None:
-                components.pop(ctype, None)
-                listed.pop(ctype, None)
+                del components[ctype], listed[ctype]
                 continue
             members = _member_index(planned.members, keys, scenarios, con)
             listed[ctype] = tables.enter_context(members)
