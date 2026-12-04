@@ -11,7 +11,19 @@ All notable changes to datarecord are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- `datarecord.tools.mathspec`: `fragment(schema)` declares a record's
+  dimensions, relations and parameters as a mathspec fragment, so
+  `mathspec.merge` checks a spec's `given:` against the record.
+  `tables(record, program)` reads that spec's data off the record as Arrow
+  tables: rows settled, defaults filled where they differ from `missing:`,
+  multi-dimensions as member columns and curves apart.
+
 ### Fixed
+
+- `datarecord` imports again against mathspec from #1060 on, which moved
+  `NAME` to `mathspec._grammar`.
 
 - `PyPSA.to_datarecord` refuses a time series whose column names no
   component of its own type, naming the type, the attribute and the columns.
