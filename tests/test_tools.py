@@ -2666,7 +2666,9 @@ class TestPyPSA:
         with pytest.raises(ValueError, match=f"'{name}' has `{column}` .* by scenario"):
             PyPSA.to_datarecord(n, workspace.con)
 
-    @pytest.mark.parametrize("attr", ["p_nom_extendable", "p_nom_opt"])
+    @pytest.mark.parametrize(
+        "attr", ["p_nom_extendable", "p_nom_opt", "p_nom_set", "e_nom_set"]
+    )
     def test_only_pypsas_scenario_invariant_attributes_lack_the_scenario_dim(
         self, attr
     ):

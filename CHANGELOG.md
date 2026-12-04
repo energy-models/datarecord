@@ -25,6 +25,9 @@ All notable changes to datarecord are documented here. The format follows
 
 ### Fixed
 
+- `PyPSA.to_datarecord` stores `p_nom_set`, `s_nom_set` and `e_nom_set`
+  without the `scenario` dim, as PyPSA keeps them the same in every scenario.
+
 - `datarecord` imports again against mathspec from #1060 on, which moved
   `NAME` to `mathspec._grammar`.
 
