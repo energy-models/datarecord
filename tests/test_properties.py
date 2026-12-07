@@ -206,6 +206,15 @@ def test_a_sequence_refuses_no_or_several_list_keywords(record, labels):
         staged.set("p_max_pu", [0.1, 0.2], **labels)
 
 
+def test_a_sequence_refusal_names_a_list_narrowing_the_selected_tuples(record):
+    staged = WorkingRecord(record)
+    with pytest.raises(
+        ValueError,
+        match=r"given none; \['entity'\] narrow the tuples of \['connection'\]",
+    ):
+        staged.set("efficiency", [0.1, 0.2], entity=["g1", "l1"], role="bus")
+
+
 def test_set_of_a_category_re_categorizes_labels_and_flags(revision):
     staged = WorkingRecord(revision.record)
     staged.set("entity.ctype", "Load", entity="g1")

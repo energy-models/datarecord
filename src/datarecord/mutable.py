@@ -997,10 +997,17 @@ class WorkingRecord(Record):
         elif _is_labels(value):
             aligned = sorted(given & listed.keys())
             if len(aligned) != 1:
+                narrowing = sorted(
+                    given & {c for m in tuples for c in self.schema.over(m)}
+                )
                 msg = (
                     f"`set({name!r}, <sequence>)` aligns to exactly one list "
                     f"keyword, and was given {aligned or 'none'}"
                 )
+                if narrowing:
+                    msg += (
+                        f"; {narrowing} narrow the tuples of {sorted(tuples)} instead"
+                    )
                 raise ValueError(msg)
             (field,) = aligned
             picked = listed.pop(field)
