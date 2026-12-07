@@ -176,6 +176,36 @@ def test_a_property_keyword_matches_a_label_by_its_stored_value(record):
     )
 
 
+@pytest.mark.parametrize("ctype", ["Generator", ["Generator"]])
+def test_a_sequence_aligns_to_its_list_keyword_at_the_selected_labels(revision, ctype):
+    staged = WorkingRecord(revision.record)
+    staged.add("entity", ["g2"], ctype="Generator")
+    staged.add("snapshot", [0, 1])
+    staged.set("p_max_pu", [0.1, 0.2], snapshot=[0, 1], ctype=ctype)
+    rows = staged.attributes["p_max_pu"].to_arrow_table().to_pylist()
+    values = {(r["entity"], r["snapshot"]): r["value"] for r in rows}
+    assert values == {
+        ("g1", 0): 0.1,
+        ("g1", 1): 0.2,
+        ("g2", 0): 0.1,
+        ("g2", 1): 0.2,
+    }, "the sequence follows snapshot, and every selected generator takes it"
+
+
+@pytest.mark.parametrize(
+    "labels",
+    [
+        {"ctype": "Generator"},
+        {"snapshot": [0, 1], "entity": ["g1", "l1"]},
+    ],
+)
+def test_a_sequence_refuses_no_or_several_list_keywords(record, labels):
+    staged = WorkingRecord(record)
+    staged.add("snapshot", [0, 1])
+    with pytest.raises(ValueError, match="aligns to exactly one list keyword"):
+        staged.set("p_max_pu", [0.1, 0.2], **labels)
+
+
 def test_set_of_a_category_re_categorizes_labels_and_flags(revision):
     staged = WorkingRecord(revision.record)
     staged.set("entity.ctype", "Load", entity="g1")
