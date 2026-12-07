@@ -1288,12 +1288,19 @@ SPDX-License-Identifier: CC-BY-4.0
   <code>close()</code> drops. <code>plan.replace(...)</code> returns a variant on the same tables,
   with any of <code>snapshots</code>, <code>periods</code>, <code>scenarios</code>, <code>meta</code>, <code>shapes</code> and
   <code>components</code> changed, a <code>ComponentPlan</code> of members and attribute rows per
-  type changed and <code>None</code> per type removed. <code>network()</code> builds whatever a
-  plan holds, and <code>skeleton</code>, <code>add_static</code> and <code>add_series</code> build one part
-  of it alone. <code>verify</code> reports what a variant lacks: a <code>bus*</code> column naming
-  no member of <code>Bus</code> in the new <code>Requirements.dangling</code>, and a member name
-  on two rows in <code>names</code>. <code>PyPSACollection.plans</code> is a context manager
-  yielding a plan per member.</li>
+  type changed and <code>None</code> per type removed. <code>attributes</code> changes a type's
+  columns alone and keeps its member table, and <code>plan.scratch(rel)</code> copies a
+  relation into a table the plan drops on <code>close()</code>. <code>network()</code> builds
+  whatever a plan holds, and <code>skeleton</code>, <code>add_static</code> and <code>add_series</code> build
+  one part of it alone. An <code>AttributePlan</code> holds a column's rows, flags and
+  <code>holders</code>, the members with a series of it, or a callable returning them
+  when needed: with them declared, <code>add_series</code> reads the rows once rather
+  than twice. <code>members</code> narrows a type to the members a relation names in
+  <code>entity</code>, and with <code>trim=True</code>, the default, its rows and holders too.
+  <code>verify</code> reports what a variant lacks: a <code>bus*</code> column naming no member of
+  <code>Bus</code> in the new <code>Requirements.dangling</code>, and a member name on two rows in
+  <code>names</code>.
+  <code>PyPSACollection.plans</code> is a context manager yielding a plan per member.</li>
 </ul>
 <h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
 <ul>
