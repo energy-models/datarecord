@@ -76,8 +76,8 @@ if TYPE_CHECKING:
 SNAPSHOT, PERIOD, SCENARIO = "snapshot", "period", "scenario"
 #: The values in one batch of a melted series, about a parquet row group.
 _MELT_BATCH = 122_880
-#: PyPSA's name for a multi-period snapshot's inner level: the dimension of those
-#: timesteps, a field of the multi-dimension `snapshot` beside `period`.
+#: The field of the multi-dimension `snapshot` every network has, beside `period`
+#: in a multi-period one: PyPSA's name for a multi-period snapshot's inner level.
 TIMESTEP = "timestep"
 #: A scenario's weight, not PyPSA's `weight`: that name is a Generator attribute,
 #: and a name holds one spec record-wide.
@@ -257,9 +257,9 @@ class NetworkShape:
 
     @property
     def snapshot_levels(self) -> pd.DataFrame:
-        """`snapshots` as PyPSA's index levels: `(period, timestep)` where a snapshot has a period, else the one column as `snapshot`.
+        """`snapshots` as PyPSA's index levels: `(period, timestep)` where a snapshot has a period, else its one field as PyPSA's `snapshot`.
 
-        So a multi-period record selected at one period is indexed by its timesteps.
+        So a single-period record and a multi-period one selected at one period build alike.
         """
         if PERIOD in self.snapshots:
             return self.snapshots[[PERIOD, TIMESTEP]]
@@ -2561,12 +2561,15 @@ def _registry() -> _Registry:
     schema = RecordSchema(
         dimensions={
             SNAPSHOT: Dimension(
-                dtype="datetime",
+                over=[TIMESTEP],
                 description="A point in the operational time series.",
             ),
             TIMESTEP: Dimension(
                 dtype="datetime",
-                description="A timestep of a multi-period network, within a period.",
+                description=(
+                    "A point in the operational time series, within its period "
+                    "where the network has investment periods."
+                ),
             ),
             PERIOD: Dimension(
                 dtype="int",
@@ -2735,7 +2738,7 @@ class _NetworkSource:
 
     @cached_property
     def schema(self) -> RecordSchema:
-        """The registry's schema, widened by this network's shapes, custom columns, multi-period `snapshot` and `meta`, then by `base`'s properties.
+        """The registry's schema, widened by this network's shapes, custom columns, `snapshot` over `period` where the network has investment periods, and `meta`, then by `base`'s properties.
 
         A custom text property named like a dimension refers to it.
 
@@ -2750,9 +2753,8 @@ class _NetworkSource:
         dimensions = dict(base.dimensions)
         properties = dict(base.properties)
         if PERIOD in self._snapshots:
-            dimensions[SNAPSHOT] = Dimension(
-                over=[PERIOD, TIMESTEP],
-                description="A timestep of a multi-period network in its period.",
+            dimensions[SNAPSHOT] = dimensions[SNAPSHOT].model_copy(
+                update={"over": {PERIOD: PERIOD, TIMESTEP: TIMESTEP}}
             )
         for dim, frame in self._shapes.items():
             if dim not in dimensions:
@@ -2793,8 +2795,11 @@ class _NetworkSource:
 
     @cached_property
     def _snapshots(self) -> pd.DataFrame:
-        """`n.snapshots` in PyPSA's order, a column per level: `snapshot`, or a multi-period network's `period` and `timestep`."""
-        return self.n.snapshots.to_frame(index=False)
+        """`n.snapshots` in PyPSA's order, a column per level: `timestep`, or a multi-period network's `period` and `timestep`."""
+        snapshots = self.n.snapshots
+        if isinstance(snapshots, pd.MultiIndex):
+            return snapshots.to_frame(index=False)
+        return pd.DataFrame({TIMESTEP: snapshots})
 
     @cached_property
     def _snapshot_rel(self) -> DuckDBPyRelation:
@@ -2820,8 +2825,6 @@ class _NetworkSource:
     @cached_property
     def _snapshot_column(self) -> Expression:
         """The one `snapshot` column the schema declares, over the columns of `_snapshots`."""
-        if SNAPSHOT not in self.schema.multi_dimensions:
-            return col(SNAPSHOT)
         return packed(self.schema, SNAPSHOT, self._snapshots.columns, {}).alias(
             SNAPSHOT
         )
@@ -2841,11 +2844,7 @@ class _NetworkSource:
         label the axis has.
         """
         snapshots = self._snapshots
-        timesteps = (
-            snapshots[[TIMESTEP]].drop_duplicates(ignore_index=True)
-            if TIMESTEP in snapshots
-            else pd.DataFrame(columns=[TIMESTEP])
-        )
+        timesteps = snapshots[[TIMESTEP]].drop_duplicates(ignore_index=True)
         buses = self._labels("Bus")
         listed = self._labels("Carrier")
         named = [
@@ -3565,9 +3564,11 @@ class _ResultsSource(_NetworkSource):
         if levels and not _multiperiod(self.base):
             msg = "A multi-period network is written over a single-period `base`"
             raise ValueError(msg)
-        if levels or not _multiperiod(self.base):
+        if levels:
             return snapshots.to_frame(index=False)
-        return pd.DataFrame({PERIOD: self._periods[0], TIMESTEP: snapshots})
+        if _multiperiod(self.base):
+            return pd.DataFrame({PERIOD: self._periods[0], TIMESTEP: snapshots})
+        return pd.DataFrame({TIMESTEP: snapshots})
 
     def check(self) -> None:
         """Refuse a network holding a snapshot, bus, global constraint or entity `base` lacks, or first-stage results of fewer scenarios than the record, at the call rather than the write.

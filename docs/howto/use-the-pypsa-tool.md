@@ -124,13 +124,14 @@ With `results_only=True` and the record the network was built from as `base`, `t
 ```python
 results = PyPSA.to_datarecord(net, ws.con, results_only=True, base=inputs.record)
 solved = store.commit(results, parent=inputs)
-price = solved.record.attributes["marginal_price"].df()
-print(price.pivot(index="snapshot", columns="bus", values="value"))
+price = solved.record.attributes["marginal_price"]
+price = price.project("snapshot.timestep AS timestep, bus, value").df()
+print(price.pivot(index="timestep", columns="bus", values="value"))
 ```
 
 ```text
 bus                  north  south
-snapshot
+timestep
 2030-01-01 00:00:00   -0.0   -0.0
 2030-01-01 01:00:00   50.0   50.0
 2030-01-01 02:00:00   50.0   50.0
@@ -140,7 +141,7 @@ A result is an attribute like any input, and a read of `solved` returns both. `P
 
 ## Build from a selection
 
-`PyPSA.build` takes a [selection](../reference/selecting.md) of a record and builds the network of its labels. Along a dimension the network keeps, such as `snapshot` or `bus`, pass a list, because one label of it is refused:
+`PyPSA.build` takes a [selection](../reference/selecting.md) of a record and builds the network of its labels. Along a dimension the network keeps, such as `timestep` or `bus`, pass a list, because one label of it is refused:
 
 ```python
 try:
@@ -179,7 +180,7 @@ print(list(kept.investment_periods), kept.snapshots.nlevels)
 [2030] 2
 ```
 
-`one` is a single-period network over the timesteps of 2030, and `kept` is a multi-period network with 2030 as its only period.
+`one` is a single-period network over the timesteps of 2030, and `kept` is a multi-period network with 2030 as its only period. The selection's `snapshot` is over `timestep` alone, as in the record of a network without investment periods.
 
 Write the results of a network built from a selection with `base=view`. `to_datarecord` puts each row back at the labels the selection squeezed:
 
@@ -215,7 +216,7 @@ print(edited.record.attributes["p_max_pu"].filter("entity = 'gas1'").df())
 ```text
 {'p_max_pu': 1, 'marginal_cost': 1}
   snapshot scenario entity attribute  breakpoint  value
-0      NaT     None   gas1  p_max_pu         NaN    1.0
+0     <NA>     None   gas1  p_max_pu         NaN    1.0
 ```
 
 The layer has one row for each edit. `gas1`'s `p_max_pu` is back at PyPSA's default of `1.0`, and the layer writes it, so the `0.95` of `inputs` no longer shows through.
@@ -257,15 +258,15 @@ results = PyPSACollection.to_datarecord(
     built, ws.con, results_only=True, base=years.record
 )
 solved_years = store.commit(results, parent=years)
-price = solved_years.record.attributes["marginal_price"].df()
-south_price = price[price["bus"] == "south"]
-print(south_price.pivot(index="snapshot", columns="weather_year", values="value"))
+price = solved_years.record.attributes["marginal_price"].filter("bus = 'south'")
+south_price = price.project("snapshot.timestep AS timestep, weather_year, value")
+print(south_price.df().pivot(index="timestep", columns="weather_year", values="value"))
 ```
 
 ```text
 record cannot build a pypsa model; missing: unsupported dimensions ['weather_year']
 weather_year         2012  2013
-snapshot
+timestep
 2030-01-01 00:00:00  -0.0  50.0
 2030-01-01 01:00:00  50.0  50.0
 2030-01-01 02:00:00  50.0  50.0

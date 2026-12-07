@@ -24,7 +24,7 @@ A results layer of the PyPSA tool replaces the SubNetworks of its base. A child 
 
 ### Can a property's value name a label as the dimension's own keyword?
 
-A record may label a dimension by position and keep what each label means as a property, such as a snapshot's timestamp as `snapshot.timestep`. `select` matches `snapshot=` against the positions ([selecting](../reference/selecting.md)). Taking a timestamp there needs a rule for when `select` matches a keyword against a property rather than the label. PyPSA's multi-period snapshots need no such rule, because they are a [multi-dimension](../reference/data-model.md#multi-dimensions) whose field `timestep` is a keyword.
+A record may label a dimension by position and keep what each label means as a property, such as a snapshot's timestamp as `snapshot.timestep`. `select` matches `snapshot=` against the positions ([selecting](../reference/selecting.md)). Taking a timestamp there needs a rule for when `select` matches a keyword against a property rather than the label. PyPSA's snapshots need no such rule, because they are a [multi-dimension](../reference/data-model.md#multi-dimensions) whose field `timestep` is a keyword.
 
 ### Does a multi-dimension left with one field read as that dimension?
 

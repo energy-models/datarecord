@@ -82,6 +82,11 @@ def _small(store, **declared):
         return revision.store.commit(staged)
 
 
+def _timestep(snapshots: pd.Series) -> pd.Series:
+    """A PyPSA record's `snapshot` struct column as its `timestep`, to sort by."""
+    return snapshots.str.get("timestep")
+
+
 def _layer_rows(revision, attribute):
     """One committed layer's own `attributes/<attribute>.parquet`, as pandas.
 
@@ -174,7 +179,7 @@ def test_an_unnamed_series_index_over_several_open_fields_is_refused(staged):
 
 def test_the_series_index_name_says_what_it_holds(staged):
     """A caller who named the index has said which keyword it holds."""
-    index = pd.Index([pd.Timestamp("2015-01-01")], name="snapshot")
+    index = pd.Index([pd.Timestamp("2015-01-01")], name="timestep")
     staged.set("p_max_pu", pd.Series([0.4], index=index), entity=["Manchester Wind"])
     assert "p_max_pu" in staged.attributes
 
@@ -252,7 +257,7 @@ def test_set_rejects_an_unknown_name(staged):
         staged.set("p_max_pu", pd.DataFrame([{"entity": "Nope", "value": 1.0}]))
 
 
-_SNAPSHOT = "does not fit 'snapshot' of dtype datetime"
+_TIMESTEP = "does not fit 'timestep' of dtype datetime"
 _ENTITY = "does not fit 'entity' of dtype str"
 
 
@@ -262,15 +267,15 @@ _ENTITY = "does not fit 'entity' of dtype str"
         pytest.param(
             lambda s: s.set(
                 "p_max_pu",
-                pd.Series({"2030-01-01": 0.4}).rename_axis("snapshot"),
+                pd.Series({"2030-01-01": 0.4}).rename_axis("timestep"),
                 entity="Manchester Wind",
             ),
-            _SNAPSHOT,
+            _TIMESTEP,
             id="series-index",
         ),
         pytest.param(
-            lambda s: s.set("p_max_pu", 0.4, entity="Manchester Wind", snapshot=5),
-            _SNAPSHOT,
+            lambda s: s.set("p_max_pu", 0.4, entity="Manchester Wind", timestep=5),
+            _TIMESTEP,
             id="selector-keyword",
         ),
         pytest.param(
@@ -289,8 +294,8 @@ _ENTITY = "does not fit 'entity' of dtype str"
             id="multi-dim-keyword",
         ),
         pytest.param(
-            lambda s: s.add("snapshot", ["2030-01-01"]),
-            _SNAPSHOT,
+            lambda s: s.add("timestep", ["2030-01-01"]),
+            _TIMESTEP,
             id="add",
         ),
         pytest.param(
@@ -325,7 +330,7 @@ def test_a_label_of_a_type_that_does_not_fit_its_dim_is_refused(staged, edit, ma
     ("dim", "labels"),
     [
         pytest.param(
-            "snapshot",
+            "timestep",
             pd.date_range("2031-01-01", periods=2, freq="h"),
             id="nanosecond-timestamps",
         ),
@@ -370,13 +375,17 @@ def test_an_edit_at_one_coordinate_keeps_the_rest_of_the_series(staged):
     - [reading with pending edits](https://energy-models.github.io/datarecord/reference/editing/)
     """
     base = staged.attributes["p_max_pu"].df()
-    mine = base[base["entity"] == "Manchester Wind"].sort_values("snapshot")
+    mine = base[base["entity"] == "Manchester Wind"].sort_values(
+        "snapshot", key=_timestep
+    )
     one = mine.iloc[[0]][["entity", "snapshot"]].assign(value=0.123)
 
     staged.set("p_max_pu", one)
 
     rows = staged.attributes["p_max_pu"].df()
-    got = rows[rows["entity"] == "Manchester Wind"].sort_values("snapshot")
+    got = rows[rows["entity"] == "Manchester Wind"].sort_values(
+        "snapshot", key=_timestep
+    )
     assert len(got) == len(mine)
     assert got.iloc[0]["value"] == 0.123
     assert got.iloc[1:]["value"].tolist() == mine.iloc[1:]["value"].tolist()
@@ -434,7 +443,7 @@ def test_flags_report_a_dim_a_staged_edit_introduces(staged, ac_dc):
             [
                 {
                     "entity": "Manchester Wind",
-                    "snapshot": ac_dc.snapshots[0],
+                    "snapshot": {"timestep": ac_dc.snapshots[0]},
                     "value": 7.5,
                 }
             ]
@@ -650,7 +659,9 @@ def test_two_edits_on_one_series_outside_partial_both_land(staged, root):
         "owned per entity, but not per snapshot, the axis this test is about"
     )
     base = staged.attributes["p_max_pu"].df()
-    mine = base[base["entity"] == "Manchester Wind"].sort_values("snapshot")
+    mine = base[base["entity"] == "Manchester Wind"].sort_values(
+        "snapshot", key=_timestep
+    )
     assert len(mine) > 2, "the series needs an untouched middle to keep"
 
     first = mine.iloc[[0]][["entity", "snapshot"]].assign(value=0.111)
@@ -660,7 +671,9 @@ def test_two_edits_on_one_series_outside_partial_both_land(staged, root):
 
     child = root.store.commit(staged)
     rows = _layer_rows(child, "p_max_pu")
-    got = rows[rows["entity"] == "Manchester Wind"].sort_values("snapshot")
+    got = rows[rows["entity"] == "Manchester Wind"].sort_values(
+        "snapshot", key=_timestep
+    )
 
     assert len(got) == len(mine), "the whole extent is carried, once per snapshot"
     assert got.iloc[0]["value"] == 0.111, "the first edit survives the second"
@@ -1865,7 +1878,7 @@ def test_a_set_refused_after_it_staged_leaves_the_staging_tables_as_they_were(st
     crossing = pd.DataFrame(
         {
             "entity": ["Manchester Gas", None],
-            "snapshot": [None, pd.Timestamp("2015-01-01")],
+            "snapshot": [None, {"timestep": pd.Timestamp("2015-01-01")}],
             "value": [0.1, 0.2],
         }
     )

@@ -123,8 +123,9 @@ def _sub_networks_of(axis) -> list[str]:
 
 
 def _prices(revision) -> pd.DataFrame:
-    price = revision.record.attributes["marginal_price"].df()
-    return price.pivot(index="snapshot", columns="bus", values="value")
+    price = revision.record.attributes["marginal_price"]
+    flat = price.project("snapshot.timestep AS timestep, bus, value").df()
+    return flat.pivot(index="timestep", columns="bus", values="value")
 
 
 def _flat(rel: DuckDBPyRelation) -> pd.DataFrame:
@@ -138,7 +139,6 @@ def _add_generator(w, name: str) -> None:
 
 
 _DIMS = {
-    "snapshot": "datetime",
     "period": "int",
     "scenario": "str",
 }
@@ -694,6 +694,31 @@ _SNAPSHOT_SELECTIONS = pytest.mark.parametrize(
 )
 
 
+_EITHER_RECORD = pytest.mark.parametrize(
+    ("layout", "network", "revision", "over"),
+    [
+        pytest.param(
+            "repeated", "ac_dc", "single_revision", ["timestep"], id="single-period"
+        ),
+        pytest.param(
+            "repeated",
+            "multiperiod",
+            "multiperiod_revision",
+            ["period", "timestep"],
+            id="multi-period-repeated",
+        ),
+        pytest.param(
+            "distinct",
+            "multiperiod",
+            "multiperiod_revision",
+            ["period", "timestep"],
+            id="multi-period-distinct",
+        ),
+    ],
+    indirect=["layout"],
+)
+
+
 class _SnapshotCluster:
     """`record` with `snapshot.cluster`, one cluster per three snapshots."""
 
@@ -734,6 +759,8 @@ class TestPyPSA:
         - [consuming a record](https://energy-models.github.io/datarecord/reference/tools/)
         """
         got = PyPSA.build(PyPSA.to_datarecord(ac_dc, workspace.con))
+        assert not isinstance(got.snapshots, pd.MultiIndex), "a plain index, as PyPSA's"
+        pd.testing.assert_index_equal(got.snapshots, ac_dc.snapshots, exact=False)
         pd.testing.assert_index_equal(got.snapshots, built.snapshots)
         assert_networks_equal(got, built)
         assert scratch_tables(workspace.con) == set(), (
@@ -1040,7 +1067,7 @@ class TestPyPSA:
         n.add("Bus", "south")
         n.add("Link", "in_south", bus0="south", bus1="north")
         w = WorkingRecord(export_network(n, store).record)
-        at = {"snapshot": list(n.snapshots)} if series else {}
+        at = {"timestep": list(n.snapshots)} if series else {}
         w.set(
             "efficiency",
             [0.7, 0.7] if series else 0.7,
@@ -1184,7 +1211,7 @@ class TestPyPSA:
         -----
         - [consuming a record](https://energy-models.github.io/datarecord/reference/tools/)
         """
-        revision = _with_schema(exported, dims={"snapshot": "datetime"}, partial=set())
+        revision = _with_schema(exported, dims={}, partial=set())
 
         missing = PyPSA.verify(revision.record)
         assert missing
@@ -1975,7 +2002,11 @@ class TestPyPSA:
         """
         n = solved
 
-        p = _flat(PyPSA.to_datarecord(n, single_revision.record.con).attributes["p"])
+        p = _flat(
+            PyPSA.to_datarecord(n, single_revision.record.con)
+            .attributes["p"]
+            .project("*, snapshot.timestep AS timestep")
+        )
         connections = unpacked(single_revision.record.dimensions["connection"])
         per_connection = p.groupby(["entity", "port"]).size()
         assert set(per_connection.index) == set(
@@ -1986,7 +2017,7 @@ class TestPyPSA:
         lines = n.c["Line"]
         line = lines.static.index[0]
         for port in (0, 1):
-            rows = p[(p["entity"] == line) & (p["port"] == port)].set_index("snapshot")
+            rows = p[(p["entity"] == line) & (p["port"] == port)].set_index("timestep")
             expected = lines.dynamic[f"p{port}"][line]
             assert np.allclose(rows["value"].reindex(expected.index), expected), (
                 f"`p{port}` lands on the line's bus{port} connection"
@@ -2122,7 +2153,8 @@ class TestPyPSA:
         resolved = _results_over(base, n)
 
         def read(revision, name):
-            df = revision.record.attributes[name].df()
+            rel = revision.record.attributes[name]
+            df = unpacked(rel, "snapshot") if "snapshot" in rel.columns else rel.df()
             by = [c for c in df.columns if c not in ("breakpoint", "value")]
             return df.sort_values(by).reset_index(drop=True)
 
@@ -2253,7 +2285,7 @@ class TestPyPSA:
         - [writing results](https://energy-models.github.io/datarecord/reference/tools/#writing-results)
         """
         base = _results_over(exported.commit(), solved)
-        n = PyPSA.build(base.record.select(snapshot=list(solved.snapshots[:2])))
+        n = PyPSA.build(base.record.select(timestep=list(solved.snapshots[:2])))
         n.c.Generator.dynamic["p"] += 100.0
         built = PyPSA.build(_results_over(base, n).record).c.Generator.dynamic["p"]
         expected = solved.c.Generator.dynamic["p"].copy()
@@ -2336,7 +2368,7 @@ class TestPyPSA:
         - [writing results](https://energy-models.github.io/datarecord/reference/tools/#writing-results)
         - [a collection](https://energy-models.github.io/datarecord/reference/tools/#a-collection)
         """
-        view = swept.record.select(snapshot=list(solved.snapshots[:2]))
+        view = swept.record.select(timestep=list(solved.snapshots[:2]))
         part = PyPSACollection.build(view)
         before = PyPSACollection.build(swept.record)
         for step, n in enumerate(part.networks, start=1):
@@ -2579,7 +2611,8 @@ class TestPyPSA:
         )
         results = record.attributes
         assert not set(flows) & set(results), "no positional names"
-        p = _flat(results["p"]).sort_values(["port", "snapshot"])
+        p = _flat(results["p"].project("*, snapshot.timestep AS timestep"))
+        p = p.sort_values(["port", "timestep"])
         assert p.groupby("port")["value"].apply(list).to_dict() == {
             0: flows["p0"],
             1: flows["p1"],
@@ -2947,31 +2980,52 @@ class TestPyPSA:
             "a NULL-scenario row broadcasts; a scenario's own row wins"
         )
 
-    def test_a_multi_period_snapshot_is_a_multi_dim(
-        self, multiperiod, multiperiod_revision
+    @_EITHER_RECORD
+    def test_snapshot_is_a_multi_dimension_over_its_timesteps(
+        self, request, layout, network, revision, over
     ):
-        """A multi-period snapshot is a `(period, timestep)` tuple, its timesteps repeating or not.
+        """A snapshot is a tuple of its `timestep`, beside its `period` where the network has investment periods, its timesteps repeating or not.
 
         Notes
         -----
         - [multi-dims](https://energy-models.github.io/datarecord/reference/data-model/#multi-dimensions)
         - [snapshots and weightings](https://energy-models.github.io/datarecord/reference/tools/#snapshots-and-weightings)
         """
-        schema = multiperiod_revision.record.schema
-        timesteps = multiperiod.snapshots.get_level_values("timestep")
-        labels = multiperiod_revision.record.dimensions["snapshot"].df()["snapshot"]
-        assert [(s["period"], s["timestep"]) for s in labels] == list(
-            multiperiod.snapshots
-        ), "PyPSA's index, in its order"
-        assert schema.over("snapshot") == {"period": "period", "timestep": "timestep"}
-        assert "snapshot" not in schema.properties
-        steps = multiperiod_revision.record.dimensions["timestep"].df()["timestep"]
-        assert steps.tolist() == list(timesteps.unique()), "each timestep once"
-        assert schema.attributes["p_max_pu"].dims == {
+        n = request.getfixturevalue(network)
+        record = request.getfixturevalue(revision).record
+        assert record.schema.over("snapshot") == {field: field for field in over}
+        assert "snapshot" not in record.schema.properties
+        labels = unpacked(record.dimensions["snapshot"], "snapshot")
+        expected = n.snapshots.to_frame(index=False).set_axis(over, axis=1)
+        pd.testing.assert_frame_equal(labels, expected, check_dtype=False)
+        steps = record.dimensions["timestep"].df()["timestep"]
+        assert steps.tolist() == list(expected["timestep"].unique()), (
+            "each timestep once"
+        )
+        assert record.schema.attributes["p_max_pu"].dims == {
             "entity",
             "snapshot",
             "scenario",
-        }, "dims as in a single-period network"
+        }, "dims alike with or without periods"
+
+    def test_one_period_selected_is_shaped_as_a_single_period_record(
+        self, multiperiod_revision, store
+    ):
+        """A multi-period record selected at one period has the `snapshot` a single-period export of that period writes.
+
+        Notes
+        -----
+        - [snapshots and weightings](https://energy-models.github.io/datarecord/reference/tools/#snapshots-and-weightings)
+        """
+        view = multiperiod_revision.record.select(period=2040)
+        native = export_network(PyPSA.build(view), store).record
+        assert (
+            view.schema.dimensions["snapshot"] == native.schema.dimensions["snapshot"]
+        )
+        assert (
+            view.dimensions["snapshot"].fetchall()
+            == native.dimensions["snapshot"].fetchall()
+        ), "the same snapshot tuples, in axis order"
 
     def test_multi_period_weightings_survive_a_round_trip(
         self, multiperiod, multiperiod_built
@@ -3671,39 +3725,29 @@ class TestPyPSA:
         built.consistency_check(strict=["unknown_buses", "unknown_carriers"])
 
     @_SNAPSHOT_SELECTIONS
-    def test_selected_snapshots_are_the_networks(
-        self, single_revision, ac_dc, value, hours
+    @_EITHER_RECORD
+    def test_timestep_selects_in_any_record(
+        self, request, layout, ac_dc, network, revision, over, value, hours
     ):
-        """Snapshots are selected by timestamp and kept, as a list, a partial date or a slice.
+        """A timestamp, a list, a partial date or a slice selects snapshots through `timestep`, in each period holding them, and a period holding none goes.
 
         Notes
         -----
         - [selecting before a build](https://energy-models.github.io/datarecord/reference/tools/#selecting-before-a-build)
         """
-        built = PyPSA.build(single_revision.record.select(snapshot=value))
-        assert list(built.snapshots) == list(ac_dc.snapshots[hours])
+        n = request.getfixturevalue(network)
+        record = request.getfixturevalue(revision).record
+        built = PyPSA.build(record.select(timestep=value))
+        timesteps = n.snapshots.get_level_values(-1)
+        expected = n.snapshots[timesteps.isin(ac_dc.snapshots[hours])]
+        pd.testing.assert_index_equal(built.snapshots, expected, exact=False)
         pd.testing.assert_frame_equal(
             built.c.Generator.dynamic["p_max_pu"],
-            ac_dc.c.Generator.dynamic["p_max_pu"].iloc[hours],
+            n.c.Generator.dynamic["p_max_pu"].loc[expected],
             check_index_type=False,
             check_names=False,
             check_like=True,
         )
-
-    @_SNAPSHOT_SELECTIONS
-    def test_a_timestamp_selects_its_snapshot_in_every_period(
-        self, multiperiod, multiperiod_revision, ac_dc, value, hours
-    ):
-        """A timestamp selects a multi-period snapshot through `timestep`, in each period holding it, and a period holding none goes.
-
-        Notes
-        -----
-        - [selecting before a build](https://energy-models.github.io/datarecord/reference/tools/#selecting-before-a-build)
-        """
-        built = PyPSA.build(multiperiod_revision.record.select(timestep=value))
-        timesteps = multiperiod.snapshots.get_level_values("timestep")
-        expected = multiperiod.snapshots[timesteps.isin(ac_dc.snapshots[hours])]
-        pd.testing.assert_index_equal(built.snapshots, expected, exact=False)
 
     @pytest.mark.parametrize(
         ("select", "hours"),
@@ -4076,7 +4120,7 @@ class TestPyPSA:
     @pytest.mark.parametrize(
         "labels",
         [
-            {"snapshot": "2015-01-01 03:00"},
+            {"timestep": "2015-01-01 03:00"},
             {"bus": "London"},
             {"entity": "Manchester Wind"},
             {"carrier": "AC"},
@@ -4097,5 +4141,5 @@ class TestPyPSA:
         - [selecting before a build](https://energy-models.github.io/datarecord/reference/tools/#selecting-before-a-build)
         """
         (dim,) = labels
-        with pytest.raises(ValueError, match=rf"not \['{dim}'\]"):
+        with pytest.raises(ValueError, match=rf"not \[.*'{dim}'\]"):
             method(single_revision.record.select(**labels))
