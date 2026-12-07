@@ -2613,6 +2613,10 @@ A selection of one period gives <code>snapshot</code>.</p>
 <td>A variant of the plan (<a href="#transforming-a-plan">transforming a plan</a>)</td>
 </tr>
 <tr>
+<td><code>scratch(rel)</code></td>
+<td><code>rel</code> copied into a temporary table of the plan's, which <code>close</code> drops</td>
+</tr>
+<tr>
 <td><code>close()</code></td>
 <td>Drops the tables of the plan and of its variants</td>
 </tr>
@@ -2650,18 +2654,31 @@ Before you join such a <code>series</code> to a small table of yours, put the ta
 <a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>    <span class="n">coarse</span> <span class="o">=</span> <span class="n">plan</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="n">snapshots</span><span class="o">=</span><span class="n">plan</span><span class="o">.</span><span class="n">snapshots</span><span class="o">.</span><span class="n">iloc</span><span class="p">[::</span><span class="mi">2</span><span class="p">]</span> <span class="o">*</span> <span class="mi">2</span><span class="p">)</span>
 <a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>    <span class="n">n</span> <span class="o">=</span> <span class="n">coarse</span><span class="o">.</span><span class="n">network</span><span class="p">()</span>  <span class="c1"># every other snapshot, each weighing twice</span>
 </code></pre></div>
-<p><code>replace</code> takes <code>snapshots</code>, <code>periods</code>, <code>scenarios</code>, <code>meta</code>, <code>shapes</code> and <code>components</code>, each in the form the property returns.
-<code>components</code> maps only the types that change, each to a <code>ComponentPlan</code>, or to <code>None</code> for a type the variant has no member of.
-<code>replace</code> raises <code>TypeError</code> for any other keyword, so <code>dataclasses.replace(plan, ...)</code> raises too.
-It raises <code>ValueError</code> for <code>snapshots</code> whose index levels are named otherwise than the plan's, because those names are the snapshot columns of every attribute's rows.</p>
+<p><code>replace</code> takes <code>snapshots</code>, <code>periods</code>, <code>scenarios</code>, <code>meta</code>, <code>shapes</code> and <code>components</code>, each in the form the property returns, and <code>attributes</code> and <code>members</code>.
+<code>components</code> maps only the types that change, each to a <code>ComponentPlan</code>, or to <code>None</code> to remove a type the plan holds.
+<code>attributes</code> maps a type to the columns that change, each to an <code>AttributePlan</code>, or to <code>None</code> to remove a column the type has.
+The type keeps its members and every column you leave out.
+<code>members</code> maps a type to a relation that names in <code>entity</code> the members it keeps, after <code>attributes</code> of the type apply.
+The members stay in the plan's order, and <code>replace</code> copies them into a table, so the relation may go once <code>replace</code> returns.
+With <code>trim=True</code>, the default, it also keeps the type's attribute rows and declared <code>holders</code> of those members alone.
+With <code>trim=False</code>, you vouch that they name only those members, and <code>add_series</code> raises <code>ValueError</code> for a declared holder that is no member.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="k">with</span> <span class="n">PyPSA</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">record</span><span class="p">)</span> <span class="k">as</span> <span class="n">plan</span><span class="p">:</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>    <span class="n">members</span> <span class="o">=</span> <span class="n">plan</span><span class="o">.</span><span class="n">components</span><span class="p">[</span><span class="s2">"Generator"</span><span class="p">]</span><span class="o">.</span><span class="n">members</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>    <span class="n">kept</span> <span class="o">=</span> <span class="n">plan</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="n">members</span><span class="o">=</span><span class="p">{</span><span class="s2">"Generator"</span><span class="p">:</span> <span class="n">members</span><span class="o">.</span><span class="n">filter</span><span class="p">(</span><span class="s2">"entity != 'gas'"</span><span class="p">)})</span>
+</code></pre></div>
+<p><code>replace</code> raises <code>TypeError</code> for any other keyword, so <code>dataclasses.replace(plan, ...)</code> raises too.
+It raises <code>ValueError</code> for <code>snapshots</code> whose index levels are named otherwise than the plan's, because those names are the snapshot columns of every attribute's rows.
+It raises <code>KeyError</code> where <code>attributes</code> or <code>members</code> names a type the plan has no member of, where <code>members</code> names a member the type does not hold, or where a removal names a type or a column the plan does not have.
+It raises <code>ValueError</code> where <code>components</code> names a type that <code>attributes</code> or <code>members</code> names too, where <code>members</code> keeps no member of a type, and for <code>trim=False</code> without <code>members</code>.</p>
 <p>A variant shares the tables of the plan it came from, and <code>replace</code> makes tables only for what changes.
 It makes one for new <code>snapshots</code>, <code>periods</code> or <code>scenarios</code>, and one for each type in <code>components</code>, or for every type when the scenarios change.
+A type in <code>attributes</code> keeps the plan's member table, and one in <code>members</code> gets a table of the members it keeps.
 The <code>with</code> block of the plan from <code>PyPSA.plan</code>, or <code>close()</code> on any plan made from it, drops the tables of the plan and of every variant together.</p>
 <p>A <code>ComponentPlan</code> holds a type's <code>members</code> and <code>attributes</code>, which <code>network</code> reads as follows.</p>
 <ul>
 <li><code>members</code> has a row per member: <code>entity</code>, the member's PyPSA name, <code>scenario</code> where the network is stochastic, and the static columns under PyPSA's names, each port's bus and per-port value among them (<code>bus0</code>, <code>efficiency2</code>).
   <code>network</code> adds the members in row order.</li>
-<li><code>attributes</code> maps a PyPSA column to its long rows and their <a href="../record/#flags">flags</a>.
+<li><code>attributes</code> maps a PyPSA column to an <code>AttributePlan</code> of its <code>rows</code>, their <a href="../record/#flags">flags</a> and its <code>holders</code>.
   A row has <code>entity</code>, <code>scenario</code> where stochastic, a column per level of <code>snapshots</code>, and <code>value</code>.
   A row NULL in every level is the member's static value, and overrides a <code>members</code> column of the same name.
   A row with every level set is the value at its snapshot.</li>
@@ -2669,6 +2686,11 @@ The <code>with</code> block of the plan from <code>PyPSA.plan</code>, or <code>c
   A coordinate takes one row.</li>
 <li>Of the flags, <code>network</code> reads only whether <code>snapshot</code> is in <code>varies</code> and in <code>broadcast</code>.
   <code>Flags(frozenset({"entity", "snapshot"}), frozenset({"snapshot"}))</code> suits any column, at the cost of one more scan.</li>
+<li><code>holders</code> is an index of the members with a series of the column, as <code>holders(ctype, column)</code> returns it, a callable that returns that index, or <code>None</code>, the default.
+  With <code>holders</code>, <code>add_series</code> reads the rows once.
+  A callable runs only when <code>add_series</code> or <code>holders</code> of its column needs it, so declaring every column's holders scans none of them yet.
+  Without them, it reads the rows twice: once for the members with a row, then to place the values.
+  <code>add_series</code> raises <code>ValueError</code> where a holder is no member of the type, a row is at a member outside <code>holders</code>, or a holder has no row.</li>
 </ul>
 <p>A plan of a record holds only rows of the type's members, at most one per coordinate.
 <code>components</code> starts with Bus, then the other types the record holds as dimensions of their own, then the entity types.
@@ -2679,23 +2701,28 @@ It also removes <code>SubNetwork</code>, whose members name the buses before the
 The rows of each attribute are then the plan's own rows of the members you keep, by an anti-join on your group map, <code>UNION ALL</code> the merged rows from a <code>GROUP BY</code> of the group and the snapshot levels.
 To merge a member's series with the static value of a member that has none, coalesce in SQL with <code>statics(ctype, column)</code>.
 <code>statics</code> reads only the plan's properties, so on a variant it returns what that variant's <code>network</code> places.
-A time aggregation replaces <code>snapshots</code> with the representatives and their weightings, and groups each attribute's rows by your snapshot map.
+A time aggregation replaces <code>snapshots</code> with the representatives and their weightings, and passes <code>attributes</code> with each series column's rows grouped by your snapshot map.
 <code>snapshot_keys</code> gives each snapshot the record's label at its levels, so a snapshot the record lacks matches no label of it.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="k">with</span> <span class="n">PyPSA</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">record</span><span class="p">)</span> <span class="k">as</span> <span class="n">plan</span><span class="p">:</span>
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>    <span class="n">gens</span> <span class="o">=</span> <span class="n">ComponentPlan</span><span class="p">(</span><span class="n">plan</span><span class="o">.</span><span class="n">con</span><span class="o">.</span><span class="n">from_df</span><span class="p">(</span><span class="n">merged_generators</span><span class="p">),</span> <span class="n">merged_rows</span><span class="p">)</span>
-<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>    <span class="n">merged</span> <span class="o">=</span> <span class="n">plan</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span>
-<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>        <span class="n">snapshots</span><span class="o">=</span><span class="n">reps</span><span class="p">,</span> <span class="n">components</span><span class="o">=</span><span class="p">{</span><span class="s2">"Generator"</span><span class="p">:</span> <span class="n">gens</span><span class="p">,</span> <span class="s2">"SubNetwork"</span><span class="p">:</span> <span class="kc">None</span><span class="p">}</span>
-<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>    <span class="p">)</span>
-<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>    <span class="n">n</span> <span class="o">=</span> <span class="n">merged</span><span class="o">.</span><span class="n">network</span><span class="p">()</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="k">with</span> <span class="n">PyPSA</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">record</span><span class="p">)</span> <span class="k">as</span> <span class="n">plan</span><span class="p">:</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>    <span class="n">clusters</span> <span class="o">=</span> <span class="n">plan</span><span class="o">.</span><span class="n">scratch</span><span class="p">(</span><span class="n">plan</span><span class="o">.</span><span class="n">con</span><span class="o">.</span><span class="n">from_df</span><span class="p">(</span><span class="n">cluster_map</span><span class="p">))</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>    <span class="n">attributes</span> <span class="o">=</span> <span class="p">{</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>        <span class="n">ctype</span><span class="p">:</span> <span class="p">{</span><span class="n">column</span><span class="p">:</span> <span class="n">clustered</span><span class="p">(</span><span class="n">plan</span><span class="p">,</span> <span class="n">ctype</span><span class="p">,</span> <span class="n">column</span><span class="p">,</span> <span class="n">clusters</span><span class="p">)</span> <span class="k">for</span> <span class="n">column</span> <span class="ow">in</span> <span class="n">columns</span><span class="p">}</span>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>        <span class="k">for</span> <span class="n">ctype</span><span class="p">,</span> <span class="n">columns</span> <span class="ow">in</span> <span class="n">plan</span><span class="o">.</span><span class="n">series_columns</span><span class="o">.</span><span class="n">items</span><span class="p">()</span>
+<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a>    <span class="p">}</span>
+<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a>    <span class="n">coarse</span> <span class="o">=</span> <span class="n">plan</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="n">snapshots</span><span class="o">=</span><span class="n">reps</span><span class="p">,</span> <span class="n">attributes</span><span class="o">=</span><span class="n">attributes</span><span class="p">)</span>
+<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a>    <span class="n">n</span> <span class="o">=</span> <span class="n">coarse</span><span class="o">.</span><span class="n">network</span><span class="p">()</span>
 </code></pre></div>
-<p>Here <code>merged_generators</code> is a frame of the merged statics, <code>merged_rows</code> maps each column to its regrouped rows and flags, and <code>reps</code> holds the representative snapshots with their weightings.
-<code>n</code> has the merged generators at the representative snapshots and no SubNetwork.</p>
+<p>Here <code>cluster_map</code> is a frame that maps each snapshot to its representative, and <code>reps</code> holds the representative snapshots with their weightings.
+<code>clustered</code> is your function that returns an <code>AttributePlan</code>: the column's static rows <code>UNION ALL</code> a <code>GROUP BY</code> of its <code>series</code> joined to <code>clusters</code>, the column's flags, and <code>plan.holders(ctype, column)</code>.
+A clustered member keeps its series, so the plan's holders are the variant's, and <code>network</code> reads each grouped column once.
+<code>n</code> has the plan's members, and each series at the representative snapshots.</p>
 <p>Every relation of a plan is on <code>con</code>, and stays valid until the plan closes.
 <code>replace</code> copies the <code>members</code> you hand in into a table, so the relation and what it reads may go once <code>replace</code> returns.
 It reads the <code>attributes</code> rows you hand in each time it reads a series or a static frame.
-A table those rows read, such as a <code>scratch_table</code> of yours, must stay while you read the variant, and a pandas frame stays alive with the relation made from it.
+A table those rows read must stay while you read the variant, and a pandas frame stays alive with the relation made from it.
+<code>scratch(rel)</code> copies <code>rel</code> into a temporary table on the plan's tables, which <code>close</code> drops with the plan's own, so the table lasts as long as the variant.
 DuckDB can underestimate the timed rows of a record, and a join of yours over them adds to that.
-Hand a relation back as it is, and where DuckDB needs its exact size, materialise a small result as a frame and put a large one in a <code>scratch_table</code>.
+Hand a relation back as it is, and where DuckDB needs its exact size, materialise a small result as a frame and put a large one in <code>scratch</code>.
 <code>to_datarecord(n, con, results_only=True, base=record)</code> takes a network a variant built, where each member and bus has a name of <code>record</code> and the snapshots are some of <code>record</code>'s.
 A merged member keeps the name of one of the members it merges.</p>
 <h3 id="checking-a-plan">Checking a plan<a class="headerlink" href="#checking-a-plan" title="Permanent link">&para;</a></h3>
@@ -2760,12 +2787,13 @@ Of two rows at one snapshot, <code>network</code> keeps either.
 The steps follow one order: <code>skeleton()</code> first, then <code>add_static(n, "Bus")</code>, then a type's static before its series, and each step once per network.
 A step raises <code>ValueError</code> where <code>n</code> shows the order broken: another type's statics before Bus's, a series before its type's statics, or a type's statics or a series that <code>n</code> holds already.
 <code>add_static</code> leaves out a member named as one of PyPSA's standard types, which keeps the library's values.
-<code>add_series</code> places values by the plan's tables of snapshots and members, and where <code>n</code>'s snapshots or the type's members differ from the plan's, by a table of <code>n</code>'s for that call.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="k">with</span> <span class="n">PyPSA</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">record</span><span class="p">)</span> <span class="k">as</span> <span class="n">plan</span><span class="p">:</span>
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>    <span class="n">n</span> <span class="o">=</span> <span class="n">plan</span><span class="o">.</span><span class="n">skeleton</span><span class="p">()</span>
-<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>    <span class="n">plan</span><span class="o">.</span><span class="n">add_static</span><span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="s2">"Bus"</span><span class="p">)</span>
-<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>    <span class="n">plan</span><span class="o">.</span><span class="n">add_static</span><span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="s2">"Generator"</span><span class="p">)</span>
-<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>    <span class="n">plan</span><span class="o">.</span><span class="n">add_series</span><span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="s2">"Generator"</span><span class="p">,</span> <span class="s2">"p_max_pu"</span><span class="p">)</span>
+<code>add_series</code> places values by the plan's tables of snapshots and members, and where <code>n</code>'s snapshots or the type's members differ from the plan's, by a table of <code>n</code>'s for that call.
+Where the column's <code>AttributePlan</code> has <code>holders</code>, <code>add_series</code> reads its rows once, and otherwise twice.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="k">with</span> <span class="n">PyPSA</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">record</span><span class="p">)</span> <span class="k">as</span> <span class="n">plan</span><span class="p">:</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>    <span class="n">n</span> <span class="o">=</span> <span class="n">plan</span><span class="o">.</span><span class="n">skeleton</span><span class="p">()</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>    <span class="n">plan</span><span class="o">.</span><span class="n">add_static</span><span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="s2">"Bus"</span><span class="p">)</span>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a>    <span class="n">plan</span><span class="o">.</span><span class="n">add_static</span><span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="s2">"Generator"</span><span class="p">)</span>
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a>    <span class="n">plan</span><span class="o">.</span><span class="n">add_series</span><span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="s2">"Generator"</span><span class="p">,</span> <span class="s2">"p_max_pu"</span><span class="p">)</span>
 </code></pre></div>
 <p><code>n</code> then has the buses and generators of <code>build</code>, and the generators' <code>p_max_pu</code> series alone.</p>
 <h3 id="writing-results">Writing results<a class="headerlink" href="#writing-results" title="Permanent link">&para;</a></h3>
@@ -2805,8 +2833,8 @@ The schema declares each property that <code>base</code> declares on a dimension
 The network has no column for it, so the store fills it from <code>base</code> on commit (<a href="../layers/#property-columns-a-layer-omits">property columns a layer omits</a>).
 <code>to_datarecord</code> raises <code>ValueError</code> where <code>base</code> is a selection, has a dimension of its own, or has other investment periods than the network.</p>
 <p><code>to_datarecord(n, con, results_only=True, base=record)</code> presents only the solve's results:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="n">results</span> <span class="o">=</span> <span class="n">PyPSA</span><span class="o">.</span><span class="n">to_datarecord</span><span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">ws</span><span class="o">.</span><span class="n">con</span><span class="p">,</span> <span class="n">results_only</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">base</span><span class="o">=</span><span class="n">inputs</span><span class="o">.</span><span class="n">record</span><span class="p">)</span>
-<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="n">solved</span> <span class="o">=</span> <span class="n">store</span><span class="o">.</span><span class="n">commit</span><span class="p">(</span><span class="n">results</span><span class="p">,</span> <span class="n">parent</span><span class="o">=</span><span class="n">inputs</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="n">results</span> <span class="o">=</span> <span class="n">PyPSA</span><span class="o">.</span><span class="n">to_datarecord</span><span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">ws</span><span class="o">.</span><span class="n">con</span><span class="p">,</span> <span class="n">results_only</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">base</span><span class="o">=</span><span class="n">inputs</span><span class="o">.</span><span class="n">record</span><span class="p">)</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="n">solved</span> <span class="o">=</span> <span class="n">store</span><span class="o">.</span><span class="n">commit</span><span class="p">(</span><span class="n">results</span><span class="p">,</span> <span class="n">parent</span><span class="o">=</span><span class="n">inputs</span><span class="p">)</span>
 </code></pre></div>
 <ul>
 <li>The layer has the results and the intermediate results they need, at their defaults too. It has no input, shape or standard type.</li>
