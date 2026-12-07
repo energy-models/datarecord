@@ -13,6 +13,9 @@ All notable changes to datarecord are documented here. The format follows
 
 ### Fixed
 
+- A revision whose layer declares an attribute its parent's schema lacks
+  reads in a new workspace. The fold raised a `KeyError` for that attribute
+  unless the workspace already held a fold of the parent (#209).
 - `PyPSA.to_datarecord` refuses a time series whose column names no
   component of its own type, naming the type, the attribute and the columns.
   A column named like another type's component was written onto that
