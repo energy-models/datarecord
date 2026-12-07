@@ -13,6 +13,12 @@ All notable changes to datarecord are documented here. The format follows
 
 ### Fixed
 
+- `WorkingRecord.set` aligns a sequence to its one list keyword when a
+  property keyword such as `ctype="Generator"` also selects the labels, and
+  stages it at each selected label. It counted the selected labels as a
+  second list keyword and refused the call. A sequence beside a property
+  keyword alone is now refused, where it aligned to the selected labels in
+  no declared order.
 - `PyPSA.to_datarecord` refuses a time series whose column names no
   component of its own type, naming the type, the attribute and the columns.
   A column named like another type's component was written onto that
