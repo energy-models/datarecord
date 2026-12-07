@@ -30,10 +30,13 @@ All notable changes to datarecord are documented here. The format follows
   relation into a table the plan drops on `close()`. `network()` builds
   whatever a plan holds, and `skeleton`, `add_static` and `add_series` build
   one part of it alone. An `AttributePlan` holds a column's rows, flags and
-  `holders`, the members with a series of it: with them declared,
-  `add_series` reads the rows once rather than twice. `verify` reports what a
-  variant lacks: a `bus*` column naming no member of `Bus` in the new
-  `Requirements.dangling`, and a member name on two rows in `names`.
+  `holders`, the members with a series of it, or a callable returning them
+  when needed: with them declared, `add_series` reads the rows once rather
+  than twice. `members` narrows a type to the members a relation names in
+  `entity`, and with `trim=True`, the default, its rows and holders too.
+  `verify` reports what a variant lacks: a `bus*` column naming no member of
+  `Bus` in the new `Requirements.dangling`, and a member name on two rows in
+  `names`.
   `PyPSACollection.plans` is a context manager yielding a plan per member.
 
 ### Changed

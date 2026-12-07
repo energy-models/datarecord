@@ -38,7 +38,7 @@ class ComponentPlan:
 class NetworkPlan:  # frozen, and a context manager
     con, snapshots, periods, scenarios, meta, shapes, components  # read-only
 
-    def replace(self, **changes) -> NetworkPlan: ...
+    def replace(self, *, trim=True, **changes) -> NetworkPlan: ...
     def close(self) -> None: ...
 ```
 
@@ -46,7 +46,7 @@ The properties hold what `build` sets on the network: each axis's weightings ind
 
 `plan()` puts the snapshots, periods and scenarios, with their weightings, in a table each, and the members of each type in a table with their position in `c.static`. Each table is entered on one `ExitStack`, which `close()` and the plan's `__exit__` close. Without `with`, the tables stay until `close()` or until the connection closes.
 
-`replace(**changes)` takes the properties as keywords and returns a frozen variant on the same stack. It makes a table only for what changes: the new snapshots, periods or scenarios, and the members of each type in `components`, or of every type when the scenarios change. `components` names only the types that change, and `None` leaves the variant without a type. `close()` on any plan of a family drops the tables of all of them. `replace` raises `TypeError` for another keyword, which `dataclasses.replace` passes too, and `ValueError` for snapshots under other level names than the plan's.
+`replace(**changes)` takes the properties as keywords and returns a frozen variant on the same stack. It makes a table only for what changes: the new snapshots, periods or scenarios, and the members of each type in `components`, or of every type when the scenarios change. `components` names only the types that change, and `None` removes one. `close()` on any plan of a family drops the tables of all of them. `replace` raises `TypeError` for another keyword, which `dataclasses.replace` passes too, and `ValueError` for snapshots under other level names than the plan's.
 
 `members` has a row per member in build order: `entity`, the PyPSA name, `scenario` where stochastic, and the static columns under PyPSA's names, ports collapsed (`bus0`, `efficiency2`). An attribute relation has `entity`, `scenario` where stochastic, one column per snapshot level, and `value`. A row NULL in every level is the static value, which overrides a `members` column of the name. A row naming no member or no snapshot is ignored. `network()` reads of `Flags` only whether `snapshot` varies and whether it is broadcast.
 
@@ -87,7 +87,7 @@ A bus merge also replaces `Bus` and each type with a `bus*` column. A merged ser
 
 ## Implementation notes
 
-1. `Index` holds a frame and its table. `plan()` makes the tables on one stack, and `replace` adds to it.
+1. `Index` holds its table and reads the frame when asked. `plan()` makes the tables on one stack, and `replace` adds to it.
 2. The static and series steps, `statics`, `holders`, `snapshot_keys` and `verify` read the plan's tables, never the record.
 3. `verify()`, and the `dangling` field of `Requirements`.
 

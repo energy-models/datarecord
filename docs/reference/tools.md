@@ -374,18 +374,29 @@ with PyPSA.plan(record) as plan:
     n = coarse.network()  # every other snapshot, each weighing twice
 ```
 
-`replace` takes `snapshots`, `periods`, `scenarios`, `meta`, `shapes` and `components`, each in the form the property returns, and `attributes`.
+`replace` takes `snapshots`, `periods`, `scenarios`, `meta`, `shapes` and `components`, each in the form the property returns, and `attributes` and `members`.
 `components` maps only the types that change, each to a `ComponentPlan`, or to `None` to remove a type the plan holds.
 `attributes` maps a type to the columns that change, each to an `AttributePlan`, or to `None` to remove a column the type has.
 The type keeps its members and every column you leave out.
+`members` maps a type to a relation that names in `entity` the members it keeps, after `attributes` of the type apply.
+The members stay in the plan's order, and `replace` copies them into a table, so the relation may go once `replace` returns.
+With `trim=True`, the default, it also keeps the type's attribute rows and declared `holders` of those members alone.
+With `trim=False`, you vouch that they name only those members, and `add_series` raises `ValueError` for a declared holder that is no member.
+
+```python
+with PyPSA.plan(record) as plan:
+    members = plan.components["Generator"].members
+    kept = plan.replace(members={"Generator": members.filter("entity != 'gas'")})
+```
+
 `replace` raises `TypeError` for any other keyword, so `dataclasses.replace(plan, ...)` raises too.
 It raises `ValueError` for `snapshots` whose index levels are named otherwise than the plan's, because those names are the snapshot columns of every attribute's rows.
-It raises `KeyError` where `attributes` names a type the plan has no member of, or where a removal names a type or a column the plan does not have.
-It raises `ValueError` where `components` and `attributes` name the same type.
+It raises `KeyError` where `attributes` or `members` names a type the plan has no member of, where `members` names a member the type does not hold, or where a removal names a type or a column the plan does not have.
+It raises `ValueError` where `components` names a type that `attributes` or `members` names too, where `members` keeps no member of a type, and for `trim=False` without `members`.
 
 A variant shares the tables of the plan it came from, and `replace` makes tables only for what changes.
 It makes one for new `snapshots`, `periods` or `scenarios`, and one for each type in `components`, or for every type when the scenarios change.
-A type in `attributes` keeps the plan's member table.
+A type in `attributes` keeps the plan's member table, and one in `members` gets a table of the members it keeps.
 The `with` block of the plan from `PyPSA.plan`, or `close()` on any plan made from it, drops the tables of the plan and of every variant together.
 
 A `ComponentPlan` holds a type's `members` and `attributes`, which `network` reads as follows.
@@ -400,8 +411,9 @@ A `ComponentPlan` holds a type's `members` and `attributes`, which `network` rea
   A coordinate takes one row.
 - Of the flags, `network` reads only whether `snapshot` is in `varies` and in `broadcast`.
   `Flags(frozenset({"entity", "snapshot"}), frozenset({"snapshot"}))` suits any column, at the cost of one more scan.
-- `holders` is an index of the members with a series of the column, as `holders(ctype, column)` returns it, or `None`, the default.
+- `holders` is an index of the members with a series of the column, as `holders(ctype, column)` returns it, a callable that returns that index, or `None`, the default.
   With `holders`, `add_series` reads the rows once.
+  A callable runs only when `add_series` or `holders` of its column needs it, so declaring every column's holders scans none of them yet.
   Without them, it reads the rows twice: once for the members with a row, then to place the values.
   `add_series` raises `ValueError` where a holder is no member of the type, a row is at a member outside `holders`, or a holder has no row.
 
