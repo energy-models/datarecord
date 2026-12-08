@@ -103,11 +103,11 @@ class Requirements:
         """A one-line summary, for an error message or a log line."""
         parts = []
         if self.dimensions:
-            parts.append(f"dimensions {sorted(self.dimensions)}")
+            parts.append(f"missing dimensions {sorted(self.dimensions)}")
         if self.categories:
             parts.append(f"categories {sorted(self.categories)}")
         if self.attributes:
-            parts.append(f"attributes {sorted(self.attributes)}")
+            parts.append(f"missing attributes {sorted(self.attributes)}")
         if self.unsupported_partial:
             parts.append(f"unsupported partial {sorted(self.unsupported_partial)}")
         if self.unsupported_dimensions:
@@ -249,7 +249,7 @@ class UnsupportedRecordError(ValueError):
 
     def __init__(self, tool: str, missing: Requirements) -> None:
         super().__init__(
-            f"record cannot build a {tool} model; missing: {missing.describe()}"
+            f"the {tool} tool cannot build from this record: {missing.describe()}"
         )
         self.missing = missing
 

@@ -3614,7 +3614,8 @@ class TestPyPSA:
         ).commit()
         missing = PyPSACollection.verify(revision.record)
         assert missing.unsupported_dimensions == set(own)
-        with pytest.raises(UnsupportedRecordError, match="unsupported dimensions"):
+        refused = "tool cannot build from this record: unsupported dimensions"
+        with pytest.raises(UnsupportedRecordError, match=refused):
             PyPSACollection.build(revision.record)
 
     @pytest.mark.parametrize(

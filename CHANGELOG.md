@@ -13,6 +13,9 @@ All notable changes to datarecord are documented here. The format follows
 
 ### Fixed
 
+- `UnsupportedRecordError` says which tool cannot build from the record,
+  and `Requirements.describe()` names what is missing as missing, apart
+  from what is unsupported (#214).
 - `PyPSA.to_datarecord` refuses a time series whose column names no
   component of its own type, naming the type, the attribute and the columns.
   A column named like another type's component was written onto that
