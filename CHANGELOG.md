@@ -11,6 +11,18 @@ All notable changes to datarecord are documented here. The format follows
 
 ## Unreleased
 
+### Changed
+
+- Breaking: the PyPSA tool writes `snapshot` as a multi-dimension over
+  `timestep` for a network without investment periods, as it does over
+  `(period, timestep)` for one with them, and writes the `timestep` axis.
+  Select and set a snapshot by `timestep=`; `snapshot=` is refused, as for any
+  multi-dimension, and rename a PyPSA series' `snapshot` index to `timestep`
+  before `set`. A store the PyPSA tool wrote before still builds; export the
+  built network again to rewrite it, as
+  `PyPSA.to_datarecord(PyPSA.build(old.record), con)` committed as a new root
+  (#205).
+
 ### Fixed
 
 - `PyPSA.to_datarecord` refuses a time series whose column names no

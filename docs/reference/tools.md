@@ -91,17 +91,17 @@ Their `schema` is empty, because the record's names are PyPSA's.
 
 `to_datarecord` writes every network under one schema, declared from PyPSA's component registry:
 
-| Dimension                        | Is                                                                          |
-| -------------------------------- | --------------------------------------------------------------------------- |
-| `entity`                         | a component of any type but `Shape` and those with a dimension of their own |
-| `ctype`                          | a dimension with `one_of`: the component types                              |
-| `bus`, `carrier`, `sub_network`  | a bus, a carrier, a SubNetwork as PyPSA numbers it                          |
-| `global_constraint`              | a GlobalConstraint                                                          |
-| `line_type`, `transformer_type`  | a standard type                                                             |
-| `port`                           | a port's number, as in PyPSA's `bus0`, `bus1`, …                            |
-| `connection`                     | a multi-dimension over `(entity, port)`: one port of a component            |
-| `snapshot`                       | a timestamp, or a multi-dimension over `(period, timestep)` if multi-period |
-| `timestep`, `period`, `scenario` | a timestep, an investment period by its year, a scenario                    |
+| Dimension                        | Is                                                                            |
+| -------------------------------- | ----------------------------------------------------------------------------- |
+| `entity`                         | a component of any type but `Shape` and those with a dimension of their own   |
+| `ctype`                          | a dimension with `one_of`: the component types                                |
+| `bus`, `carrier`, `sub_network`  | a bus, a carrier, a SubNetwork as PyPSA numbers it                            |
+| `global_constraint`              | a GlobalConstraint                                                            |
+| `line_type`, `transformer_type`  | a standard type                                                               |
+| `port`                           | a port's number, as in PyPSA's `bus0`, `bus1`, …                              |
+| `connection`                     | a multi-dimension over `(entity, port)`: one port of a component              |
+| `snapshot`                       | a multi-dimension over `(timestep,)`, or `(period, timestep)` if multi-period |
+| `timestep`, `period`, `scenario` | a point in time; an investment period by its year; a scenario                 |
 
 | Subject                         | Properties                                                       |
 | ------------------------------- | ---------------------------------------------------------------- |
@@ -238,10 +238,12 @@ A row with `entity` NULL applies to every entity, so `set("p_max_pu", 0.9)` appl
 
 ### Snapshots and weightings
 
-A single-period `snapshot` is a `datetime` dimension.
-A multi-period `snapshot` is a multi-dimension over `(period, timestep)`, where `timestep` has each timestep once.
-`build` rebuilds PyPSA's index from the tuples in axis order.
-[`set`](editing.md#set) takes a multi-period snapshot by `period` and `timestep` together, and refuses one alone.
+`snapshot` is always a multi-dimension: over `(timestep,)` for a network without investment periods, and over `(period, timestep)` for one with them.
+`timestep` is a `datetime` dimension with each timestep once.
+`build` rebuilds PyPSA's index from the tuples in axis order: a `DatetimeIndex` named `snapshot`, or a `MultiIndex` of `period` and `timestep`.
+[`select`](selecting.md) and [`set`](editing.md#set) address a snapshot by `timestep=`, beside `period=` in a multi-period record, and refuse `snapshot=`.
+`set` takes a multi-period snapshot by `period` and `timestep` together, and refuses one alone.
+PyPSA names a single-period series index `snapshot`, so rename it to `timestep` before `set`, such as `n.generators_t.p_max_pu["g"].rename_axis("timestep")`.
 
 | Attribute                                                                                    | Over       |
 | -------------------------------------------------------------------------------------------- | ---------- |
@@ -275,7 +277,7 @@ It also raises for an `idx` that names no label its type writes, and for a `comp
 | `period`                                       | a single-period network, without `investment_period` | a multi-period network                          |
 | `scenario`                                     | a deterministic network                              | a stochastic network, weights renormalised to 1 |
 | a dimension of the record's own                | the member at that label                             | a `PyPSACollection` build                       |
-| another dimension, such as `snapshot` or `bus` | refused                                              | the network at those labels                     |
+| another dimension, such as `timestep` or `bus` | refused                                              | the network at those labels                     |
 
 `build` then drops each period left without snapshots, and each entity attached to a dropped bus.
 Over fewer periods than the record has, it drops each entity active in none, where `build_year <= period < build_year + lifetime`.
