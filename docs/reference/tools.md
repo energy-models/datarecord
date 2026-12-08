@@ -91,17 +91,17 @@ Their `schema` is empty, because the record's names are PyPSA's.
 
 `to_datarecord` writes every network under one schema, declared from PyPSA's component registry:
 
-| Dimension                        | Is                                                                               |
-| -------------------------------- | -------------------------------------------------------------------------------- |
-| `entity`                         | a component of any type but `Shape` and those with a dimension of their own      |
-| `ctype`                          | a dimension with `one_of`: the component types                                   |
-| `bus`, `carrier`, `sub_network`  | a bus, a carrier, a SubNetwork as PyPSA numbers it                               |
-| `global_constraint`              | a GlobalConstraint                                                               |
-| `line_type`, `transformer_type`  | a standard type                                                                  |
-| `port`                           | a port's number, as in PyPSA's `bus0`, `bus1`, …                                 |
-| `connection`                     | a multi-dimension over `(entity, port)`: one port of a component                 |
-| `snapshot`                       | a multi-dimension over `(timestep,)`, or `(period, timestep)` if multi-period    |
-| `timestep`, `period`, `scenario` | a point in time, within its period; an investment period by its year; a scenario |
+| Dimension                        | Is                                                                            |
+| -------------------------------- | ----------------------------------------------------------------------------- |
+| `entity`                         | a component of any type but `Shape` and those with a dimension of their own   |
+| `ctype`                          | a dimension with `one_of`: the component types                                |
+| `bus`, `carrier`, `sub_network`  | a bus, a carrier, a SubNetwork as PyPSA numbers it                            |
+| `global_constraint`              | a GlobalConstraint                                                            |
+| `line_type`, `transformer_type`  | a standard type                                                               |
+| `port`                           | a port's number, as in PyPSA's `bus0`, `bus1`, …                              |
+| `connection`                     | a multi-dimension over `(entity, port)`: one port of a component              |
+| `snapshot`                       | a multi-dimension over `(timestep,)`, or `(period, timestep)` if multi-period |
+| `timestep`, `period`, `scenario` | a point in time; an investment period by its year; a scenario                 |
 
 | Subject                         | Properties                                                       |
 | ------------------------------- | ---------------------------------------------------------------- |
