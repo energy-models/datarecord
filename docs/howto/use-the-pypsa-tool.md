@@ -79,7 +79,7 @@ print(PyPSA.verify(w).describe())
 ```
 
 ```text
-attributes [('Generator', 'bus'), ('Line', 'bus0')]
+missing attributes [('Generator', 'bus'), ('Line', 'bus0')]
 ```
 
 `wind1` and `line` lost their connections at `north`, so each lacks a port's bus: `bus` of `wind1` and `bus0` of `line`. `PyPSA.build` raises `UnsupportedRecordError` with the same list for such a record.
@@ -263,7 +263,7 @@ print(south_price.pivot(index="snapshot", columns="weather_year", values="value"
 ```
 
 ```text
-record cannot build a pypsa model; missing: unsupported dimensions ['weather_year']
+the pypsa tool cannot build from this record: unsupported dimensions ['weather_year']
 weather_year         2012  2013
 snapshot
 2030-01-01 00:00:00  -0.0  50.0
