@@ -252,6 +252,70 @@ def _owners(om: DuckDBPyRelation, schema: Schema) -> dict[str, _Owners]:
     }
 
 
+def _spans(
+    om: DuckDBPyRelation, dims: Sequence[str]
+) -> dict[tuple[str, UUID], dict[str, tuple[Any, Any]]]:
+    """Per attribute and layer of `om`, the least and greatest label of each of `dims`, where every map row of the layer names one.
+
+    A layer's value rows join only the map rows it owns, so a row whose
+    label lies outside the span joins none, and `_within_span` drops it in
+    the scan of the layer's file. A layer holding a map row that stores a
+    dimension NULL joins value rows leaving it NULL, so it has no span there.
+    Literals rather than a semi-join on the map: DuckDB pushes no dynamic
+    filter onto a struct field, but folds a literal span contradicting a
+    filter on the field into no scan at all.
+
+    Notes
+    -----
+    - [partial](https://energy-models.github.io/datarecord/reference/layers/#partial)
+    - [resolving a relation](https://energy-models.github.io/datarecord/reference/resolution/#reading-an-attribute)
+    """
+    named = {d: col("varies")[d] & ~col("broadcast")[d] for d in dims}
+    rows = om.aggregate(
+        [
+            col("attribute"),
+            col(LAYER_COLUMN),
+            *(
+                e
+                for d in dims
+                for e in (fn.min(col(d)), fn.max(col(d)), fn.bool_and(named[d]))
+            ),
+        ]
+    ).fetchall()
+    return {
+        (a, layer): {
+            d: (lo, hi)
+            for d, (lo, hi, kept) in zip(
+                dims, zip(*[iter(rest)] * 3, strict=True), strict=True
+            )
+            if kept
+        }
+        for a, layer, *rest in rows
+    }
+
+
+def _within_span(
+    drawn: Sequence[tuple[str, str, str]],
+    span: Mapping[str, tuple[Any, Any]] | None,
+) -> list[Expression]:
+    """The tests that a value row's label of each dimension of `span` lies in it, read off the multi-dimension and field `drawn` names.
+
+    `struct_extract` rather than a subscript: DuckDB prunes row groups and
+    folds contradicting filters on the former only.
+    """
+    if not span:
+        return []
+    return [
+        e
+        for d, m, f in drawn
+        if d in span
+        for e in (
+            fn.struct_extract(col(m), lit(f)) >= lit(span[d][0]),
+            fn.struct_extract(col(m), lit(f)) <= lit(span[d][1]),
+        )
+    ]
+
+
 def _ways(dims: Sequence[str], counts: Sequence[int]) -> dict[str, tuple[bool, ...]]:
     """`_Owners.ways` from the map rows that set and leave NULL each of `dims`, in pairs in `counts`."""
     pairs = dict(zip(dims, zip(counts[::2], counts[1::2], strict=True), strict=True))
@@ -290,6 +354,9 @@ class ReadPlan:
     firsts
         Per dimension of `over`, a multi-dimension's first field or None, as
         `_label_of` takes it.
+    drawn
+        Per dimension of `over` the rows reach through a multi-dimension's
+        field, that multi-dimension and field (`Schema.index_column`).
     outside_index
         The columns outside `partial`, whose rows naming a dead label the read
         drops (`_living`).
@@ -307,6 +374,7 @@ class ReadPlan:
     dims: tuple[str, ...]
     over: tuple[str, ...]
     firsts: tuple[tuple[str, str | None], ...]
+    drawn: tuple[tuple[str, str, str], ...]
     outside_index: tuple[str, ...]
     ways: tuple[tuple[str, tuple[bool, ...]], ...]
     contested: bool
@@ -327,12 +395,19 @@ class ReadPlan:
         columns = schema.long_columns_for(attribute)
         dims = schema.dimensions_of(attribute)
         index = schema.partial_dimensions
-        over = tuple(d for d in index if d in dims)
+        owned = schema.owned_per(attribute)
+        over = tuple(d for d in index if d in owned)
+        drawn = []
+        for d in over:
+            found = schema.index_column(d, dims)
+            if found is not None and found[1] is not None:
+                drawn.append((d, found[0], found[1]))
         return cls(
             columns=columns,
             dims=dims,
             over=over,
             firsts=tuple((d, next(iter(schema.over(d)), None)) for d in over),
+            drawn=tuple(drawn),
             outside_index=tuple(c for c in columns if c not in index),
             ways=tuple(owners.ways.items()),
             contested=owners.contested,
@@ -357,6 +432,10 @@ class ReadPlan:
         - [resolving a relation](https://energy-models.github.io/datarecord/reference/resolution/#reading-an-attribute)
         """
         stored = _as_stored(om, self.over)
+        if self.drawn:
+            values = values.project(
+                star(), *(col(m)[f].alias(d) for d, m, f in self.drawn)
+            )
         joined = partial(
             _joined,
             values,
@@ -1017,12 +1096,15 @@ class Record:
         templates = self.workspace.templates
         owners = self._owners(attribute)
         plan = ReadPlan.from_schema(schema, attribute, owners)
+        spans = {} if self._fixed else self._spans_of(tuple(d for d, *_ in plan.drawn))
         layers: list[DuckDBPyRelation] = []
         for layer_uuid in owners.layers:
             rel = owned_rows(self._source_for(layer_uuid), attribute)
             if rel is None:
                 continue
             rel = with_columns(schema, rel, *plan.columns)
+            if within := _within_span(plan.drawn, spans.get((attribute, layer_uuid))):
+                rel = rel.filter(ex_all(within))
             layers.append(rel.project(lit(layer_uuid).alias(LAYER_COLUMN), star()))
         if not layers:
             return templates.memoize(NoRowsPlan.from_schema(schema, attribute))
@@ -1121,6 +1203,23 @@ class Record:
             return {}
         frozen, _ = split_frozen(self.sources)
         return _owners(rel, frozen[-1].schema)
+
+    @cached_property
+    def _drawn_spans(
+        self,
+    ) -> dict[tuple[str, ...], dict[tuple[str, UUID], dict[str, tuple[Any, Any]]]]:
+        """`_spans` of the whole map per tuple of dimensions a read draws, kept as `_spans_of` asks."""
+        return {}
+
+    def _spans_of(
+        self, dims: tuple[str, ...]
+    ) -> dict[tuple[str, UUID], dict[str, tuple[Any, Any]]]:
+        """`_spans` of `dims` over the whole map, which only a record whose every source is frozen reads."""
+        if not dims:
+            return {}
+        if dims not in self._drawn_spans:
+            self._drawn_spans[dims] = _spans(self._fold.owner_map, dims)
+        return self._drawn_spans[dims]
 
     @cached_property
     def _cached_owners(self) -> dict[str, _Owners]:
