@@ -31,9 +31,17 @@ All notable changes to datarecord are documented here. The format follows
   per weather year. `snapshot` is over `(period, weather_year, timestep)`, or
   `(weather_year, timestep)` without periods, and each series row holds its
   member's label inside `snapshot`. The members still hold the same
-  investment periods, and the same value of a series attribute at no
-  snapshot, such as a static `p_max_pu`. Results over such a record are
-  written with the same `extend`, each member's at its own label.
+  investment periods. A series attribute's value at no snapshot, such as a
+  static `p_max_pu`, that the members hold apart is over `weather_year`, each
+  member's row at its label; one they hold alike is one row at no label.
+  Results over such a record are written with the same `extend`, each
+  member's at its own label.
+- An attribute's `dims` may list a multi-dimension beside a dimension named
+  like one of its fields where that field draws on the dimension of its name,
+  such as `snapshot` and `weather_year` with `snapshot` over
+  `(weather_year, timestep)`. A row holds the label in the dimension's column
+  where its struct is NULL. A field named for another dimension still raises
+  `ValueError`.
 
 ### Changed
 

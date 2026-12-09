@@ -192,7 +192,10 @@ The tuple `{dc, south}` keeps 0.9, and the three other tuples take 1.0 from the 
 
 The dimensions a multi-dimension draws on broadcast on their own.
 A field stays inside its struct, so `bus` inside `connection` is no column of its own, and an attribute over the dimension `bus` has a separate `bus` column.
-An attribute's `dims` may not list a multi-dimension beside a dimension with the name of one of its fields. A keyword such as `bus=` would then address both.
+An attribute's `dims` may not list a multi-dimension beside a dimension with the name of a field that draws on another dimension. A keyword such as `bus=` would then address two dimensions.
+A field that draws on the dimension of its own name is one field with that dimension's column.
+For example, a static `p_max_pu` row with a NULL `snapshot` over `(weather_year, timestep)` holds its weather year in the `weather_year` column.
+`select(weather_year=...)` squeezes the column and the field alike.
 
 ## Wide and long rows
 

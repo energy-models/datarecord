@@ -963,7 +963,12 @@ class WorkingRecord(Record):
             call = f"`set({name!r}, <frame>)`"
             rel = as_relation(value, self.con)
             multi_dims = self.schema.multi_dimensions_of(name)
-            self.schema.check_multi_dimension_columns(multi_dims, rel, carrier=call)
+            self.schema.check_multi_dimension_columns(
+                multi_dims,
+                rel,
+                carrier=call,
+                own=self.schema.attributes[name].dims,
+            )
             self.schema.refuse_partial_tuples(multi_dims, rel, carrier=call)
             self._validate_input(name, labels)
             table = self._ensure(_ATTRIBUTES, name)
