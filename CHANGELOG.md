@@ -15,10 +15,36 @@ All notable changes to datarecord are documented here. The format follows
 
 - `PyPSA.plan(record)` returns a `NetworkPlan`, the network as DuckDB
   relations before it is built. `network(series=False)` builds it without
-  series values, and `series`, `holders` and `snapshot_keys` read a series
-  without building it. `PyPSACollection.plans` returns a plan per member, and
+  series values, `series`, `holders` and `snapshot_keys` read a series
+  without building it, and `statics` reads a static column as a relation.
   `PyPSA.attribute_of` and `PyPSA.column_of` map a PyPSA column to its
-  attribute and port and back. `build` is `plan(record).network()`.
+  attribute and port and back. `build` is `plan(record).network()`, with the
+  plan closed after.
+- A `NetworkPlan` is a context manager that holds a temporary table of each
+  axis and of each type's members, which leaving its `with` block or
+  `close()` drops. `plan.replace(...)` returns a variant on the same tables,
+  with any of `snapshots`, `periods`, `scenarios`, `meta`, `shapes` and
+  `components` changed, a `ComponentPlan` of members and attribute rows per
+  type changed and `None` per type removed. `attributes` changes a type's
+  columns alone and keeps its member table, and `plan.scratch(rel)` copies a
+  relation into a table the plan drops on `close()`. `network()` builds
+  whatever a plan holds, and `skeleton`, `add_static` and `add_series` build
+  one part of it alone. An `AttributePlan` holds a column's rows, flags and
+  `holders`, the members with a series of it, or a callable returning them
+  when needed: with them declared, `add_series` reads the rows once rather
+  than twice. `members` narrows a type to the members a relation names in
+  `entity`, and with `trim=True`, the default, its rows and holders too.
+  `verify` reports what a variant lacks: a `bus*` column naming no member of
+  `Bus` in the new `Requirements.dangling`, and a member name on two rows in
+  `names`.
+  `PyPSACollection.plans` is a context manager yielding a plan per member.
+
+### Changed
+
+- `PyPSA.to_datarecord(..., results_only=True, base=base)` accepts a network
+  with a snapshot, bus, global constraint or entity that `base` lacks. The
+  commit refuses such a label where a row names it, so a caller can convert
+  the results as an intermediate and map them onto `base`'s labels first.
 
 ### Fixed
 
@@ -37,7 +63,8 @@ All notable changes to datarecord are documented here. The format follows
   rather than several times it. It scatters the rows into each frame batch
   by batch and no longer copies the frame, and DuckDB now hashes the small
   snapshot and column lookups rather than the rows. The full-resolution
-  Europe network builds in 11 GB instead of about 40 GB.
+  Europe network builds in 11 GB instead of about 40 GB. Those lookups are
+  tables made once per build, no longer two per series column.
 - The PyPSA tool's melted series carry an exact row estimate, no longer one
   row per entity, so a join with them hashes the smaller side rather than
   running out of memory on a full-resolution network.
