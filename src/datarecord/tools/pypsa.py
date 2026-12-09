@@ -2227,9 +2227,10 @@ class PyPSATool(Tool):
             static = _collapse_connections(static, connections, ctype, con)
             attributes = {}
             carried = _taken(schema, ctype, over_entity)
-            for attr, flags in flagged.items():
-                if attr not in carried:
+            for attr in carried:
+                if attr not in flagged:
                     continue
+                flags = flagged[attr]
                 long = unpacked(
                     schema,
                     CONNECTION,
@@ -2280,10 +2281,10 @@ class PyPSATool(Tool):
                     ),
                     dim,
                 ),
-                flags,
+                flagged[attr],
             )
-            for attr, flags in flagged.items()
-            if attr in schema.attributes and dim in schema.attributes[attr].dims
+            for attr, spec in schema.attributes.items()
+            if attr in flagged and dim in spec.dims
         }
         _add_component_type(n, ctype, static, attributes, shape, con)
 

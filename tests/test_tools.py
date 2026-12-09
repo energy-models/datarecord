@@ -4118,3 +4118,14 @@ class TestPyPSA:
         (dim,) = labels
         with pytest.raises(ValueError, match=rf"not \['{dim}'\]"):
             method(single_revision.record.select(**labels))
+
+    def test_custom_columns_keep_their_order(self, store, ac_dc):
+        """A type's custom columns come back in the order the network held them, the schema's, whatever order `flags()` lists them in."""
+        n = ac_dc.copy()
+        n.c.Line.static["zeta"] = 1.0
+        n.c.Line.static["alpha"] = 2.0
+
+        built = PyPSA.build(export_network(n, store).record)
+
+        custom = [c for c in built.c.Line.static if c in ("zeta", "alpha")]
+        assert custom == ["zeta", "alpha"], "declaration order, not name order"
