@@ -17,8 +17,9 @@ All notable changes to datarecord are documented here. The format follows
   dimensions, relations and parameters as a mathspec fragment, so
   `mathspec.merge` checks a spec's `given:` against the record.
   `tables(record, program)` reads that spec's data off the record as Arrow
-  tables: rows settled, defaults filled where they differ from `missing:`,
-  multi-dimensions as member columns and curves apart.
+  tables: rows settled, multi-dimensions as member columns and curves apart.
+  No default is filled. A `default_by` is declared as `missing: {by, fill,
+  otherwise}`, so the engine that builds the spec fills it.
   `widened(record, program)` declares what a program adds (its dimensions,
   its relations as properties, and each variable and constraint as a float
   attribute over its dims), so a written record holds solutions and duals.

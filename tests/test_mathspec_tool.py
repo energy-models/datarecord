@@ -122,7 +122,11 @@ def test_fragment_declares_dims_relations_and_parameters(flat_schema):
     assert declared["dimensions"]["connection"] == {"over": ["entity", "port"]}
     assert declared["dimensions"]["breakpoint"] == {"dtype": "int", "ordered": True}
     assert declared["relations"]["connection_bus"]["key"] == "connection"
-    assert declared["parameters"]["p_min_pu"]["missing"] == 0.0
+    assert declared["parameters"]["p_min_pu"]["missing"] == {
+        "by": "entity_ctype[ctype]",
+        "fill": {"Store": -1.0},
+        "otherwise": 0.0,
+    }, "a default_by is a reading per category"
     assert declared["parameters"]["p_nom"]["missing"] == "absent", (
         "no default is no row"
     )
@@ -141,6 +145,9 @@ def test_fragment_keeps_only_the_names_asked(flat_schema):
     declared = fragment(flat_schema, ["p_nom"])
     assert set(declared["parameters"]) == {"p_nom"}
     assert declared["relations"] == {}
+    assert set(fragment(flat_schema, ["p_min_pu"])["relations"]) == {"entity_ctype"}, (
+        "with the relation its default_by reads"
+    )
 
 
 def test_merge_folds_a_reading_the_record_holds(flat_schema):
@@ -203,14 +210,30 @@ def test_tables_settle_null_labels(read):
     }
 
 
-def test_tables_fill_a_category_whose_default_differs(read):
+def test_tables_hold_stored_rows_only(read):
     rows = _rows(read["p_min_pu"], "scenario", "snapshot", "entity")
-    assert len(rows) == 8
-    assert {v for (_, _, e), v in rows.items() if e == "s"} == {-1.0}
-    assert {v for (_, _, e), v in rows.items() if e == "g"} == {0.25}
-    assert _rows(read["entity_sign"], "entity") == {("s",): -1.0}, (
-        "a property is filled like an attribute"
-    )
+    assert set(rows.values()) == {0.25} and len(rows) == 4, "no default is filled"
+    assert _rows(read["entity_sign"], "entity") == {}
+
+
+def test_the_engine_fills_a_default_by_category(record, flat_schema, read):
+    linopy = pytest.importorskip("linopy")
+    spec = {
+        "given": {
+            "parameters": {"p_min_pu": {"dims": ["scenario", "snapshot", "entity"]}}
+        },
+        "dimensions": {"scenario": {}, "snapshot": {"dtype": "int"}, "entity": {}},
+        "variables": {
+            "x": {
+                "dims": ["scenario", "snapshot", "entity"],
+                "bounds": {"lower": "p_min_pu", "upper": 1},
+            }
+        },
+    }
+    merged = mathspec.merge([fragment(flat_schema, ["p_min_pu"]), spec])
+    model = linopy.Model.from_spec(merged, tables(record, merged.program))
+    lower = model.variables["x"].lower.isel(scenario=0, snapshot=0)
+    assert lower.to_series().to_dict() == {"g": 0.25, "s": -1.0}
 
 
 def test_tables_split_off_a_curve(read):

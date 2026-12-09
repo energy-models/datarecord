@@ -12,7 +12,9 @@ the merged program off the record, by the same names.
 A dimension keeps its name, and a multi-dimension is a dimension with members.
 A property that refers to a dimension is the relation `<subject>_<name>`, any
 other property the parameter `<subject>_<name>`. An attribute is a parameter
-of its own name, its `missing:` the schema's `default`. An attribute that may
+of its own name, its `missing:` the schema's `default`, and its `default_by`
+a reading per label of the categorizing relation. The engine that builds the
+spec fills them; the tables hold stored rows only. An attribute that may
 carry a curve also declares `<name>_breakpoint` (the abscissae) and
 `<name>_curve` (the ordinates) over its dimensions and `breakpoint`, the
 position of a corner in its curve.
@@ -36,7 +38,6 @@ from duckdb import ColumnExpression as col
 from duckdb import ConstantExpression as lit
 from duckdb import row_number, sqltypes
 
-from datarecord.duck import ex_all, values_relation
 from datarecord.protocols import Flags, Relations
 from datarecord.schema.schema import Schema
 from datarecord.schema.specs import AttributeSpec, Dimension, PropertySpec
@@ -74,15 +75,20 @@ def fragment(schema: Schema, names: Collection[str] | None = None) -> dict[str, 
     names
         The relations and parameters to declare, all where None. A name
         `schema` does not declare is skipped, so `mathspec.merge` leaves it
-        under `given:`. Every dimension is declared.
+        under `given:`. Every dimension is declared, and so is the relation
+        a declared parameter's `default_by` reads.
 
     Raises
     ------
     ValueError
         Where a member of a multi-dimension is named apart from the dimension
-        it draws on, or two entries declared take one name, or a dimension's.
+        it draws on, or two entries declared take one name, or a dimension's,
+        or a `default_by` is keyed by more than one property.
     """
     kept = _entries(schema, names)
+    if names is not None:
+        read = {_categorizer(e) for e in kept.values()} - {None}
+        kept = _entries(schema, {*names, *read})
     dimensions = {n: _dimension(schema, n, d) for n, d in schema.dimensions.items()}
     if any(e.curve for e in kept.values()):
         dimensions[BREAKPOINT] = {"dtype": "int", "ordered": True}
@@ -104,15 +110,14 @@ def tables(record: RecordLike, program: Program) -> dict[str, pa.Table]:
 
     A dimension is one column of its labels, a multi-dimension one column per
     member. A parameter's rows are the record's, settled by the broadcast
-    rule, and a row where the schema's default differs from its `missing:`,
-    such as a `default_by` category. A curve's rows are its own parameters'.
+    rule. No default is filled: a missing row reads as the parameter's
+    `missing:`. A curve's rows are its own parameters'.
     A name `program` declares and the record holds no data for is left out.
 
     Raises
     ------
     ValueError
-        Where a default differs by the categories of two dimensions, or two
-        entries read take one name.
+        Where two entries read take one name.
     """
     schema = record.schema
     read = {*program.relations, *program.parameters} - set(program.dimensions)
@@ -126,7 +131,7 @@ def tables(record: RecordLike, program: Program) -> dict[str, pa.Table]:
         out[BREAKPOINT] = _positions(record, entries, program).to_arrow_table()
     for name in (*program.relations, *program.parameters):
         if name in entries:
-            table = _table(record, name, entries[name], program, flags)
+            table = _table(record, name, entries[name], flags)
             out[name] = table.to_arrow_table()
     return out
 
@@ -280,8 +285,40 @@ def _described(spec: Dimension | AttributeSpec | PropertySpec) -> dict[str, str]
 
 
 def _missing(entry: _Entry) -> Any:
-    """What a spec reads where `entry` has no row: the schema's default, or `absent` where mathspec cannot state it."""
-    default = None if entry.curve else entry.spec.default
+    """What a spec reads where `entry` has no row: the schema's default, by category where `default_by` gives one."""
+    if entry.curve:
+        return "absent"
+    otherwise = _reading(entry.spec.default)
+    relation = _categorizer(entry)
+    if relation is None:
+        return otherwise
+    ((key, by),) = entry.spec.default_by.items()
+    fill = {category: _reading(default) for category, default in by.items()}
+    column = key.partition(".")[2]
+    return {"by": f"{relation}[{column}]", "fill": fill, "otherwise": otherwise}
+
+
+def _categorizer(entry: _Entry) -> str | None:
+    """The relation `entry`'s `default_by` reads its categories from, None where it has none.
+
+    A mathspec `missing:` reads the label of one relation, so a `default_by`
+    keyed by two properties has no reading.
+    """
+    keys = [] if entry.curve else list(entry.spec.default_by)
+    if not keys:
+        return None
+    if len(keys) > 1:
+        msg = (
+            f"{entry.source!r} has defaults by {keys}, and a mathspec `missing:` reads the "
+            "categories of one property; key its `default_by` by one"
+        )
+        raise ValueError(msg)
+    subject, _, prop = keys[0].partition(".")
+    return f"{subject}_{prop}"
+
+
+def _reading(default: Any) -> Any:
+    """A default as a mathspec reading: itself, or `absent` where mathspec cannot state it."""
     if isinstance(default, bool | int | float) and not (
         isinstance(default, float) and math.isnan(default)
     ):
@@ -329,7 +366,6 @@ def _table(
     record: RecordLike,
     name: str,
     entry: _Entry,
-    program: Program,
     flags: dict[str, Flags],
 ) -> DuckDBPyRelation:
     """The rows of relation or parameter `name`, as its dims flat and its values under `name`."""
@@ -345,13 +381,8 @@ def _table(
     if entry.curve is not None:
         return _curve(schema, name, entry.dims, entry.curve, rows)
     typed = schema.duck_type(entry.spec)
-    stored = rows.project(
-        *(col(d) for d in entry.dims), col("value").cast(typed).alias("value")
-    )
-    missing = program.parameters[name].missing
-    filled = _filled(record, entry, stored, missing)
     flat = [e for d in entry.dims for e in _flat(schema, d)]
-    return filled.project(*flat, col("value").alias(name))
+    return rows.project(*flat, col("value").cast(typed).alias(name))
 
 
 def _rows(record: RecordLike, entry: _Entry, flags: Flags) -> DuckDBPyRelation:
@@ -398,97 +429,3 @@ def _curve(
     return numbered.project(
         *(e for d in dims for e in _flat(schema, d)), col(BREAKPOINT), col(name)
     )
-
-
-def _filled(
-    record: RecordLike, entry: _Entry, stored: DuckDBPyRelation, missing: Any
-) -> DuckDBPyRelation:
-    """`stored` and a row at each coordinate it lacks where the schema's default differs from `missing`."""
-    defaults = _defaults(record, entry, missing)
-    if defaults is None:
-        return stored
-    missed = defaults.set_alias("f").join(
-        stored.set_alias("h"),
-        ex_all(col("f", d) == col("h", d) for d in entry.dims),
-        how="anti",
-    )
-    return stored.union(missed)
-
-
-def _defaults(
-    record: RecordLike, entry: _Entry, missing: Any
-) -> DuckDBPyRelation | None:
-    """A row at every coordinate of `entry` whose default differs from `missing`, None where none does.
-
-    A `default_by` decides per label of the one dimension whose properties
-    it is keyed by, so only the labels of a differing category get rows.
-    """
-    schema = record.schema
-    by = {key.partition(".")[0] for key in entry.spec.default_by}
-    if len(by) > 1:
-        msg = (
-            f"{entry.source!r} has defaults by the categories of {sorted(by)}, and a table "
-            "is filled by the categories of one dimension; key its `default_by` by one"
-        )
-        raise ValueError(msg)
-    typed = schema.duck_type(entry.spec)
-    every = _coordinates(record, entry.dims)
-    subject = next(iter(by), "")
-    keys = schema.categorizing(subject) if subject in entry.dims else ()
-    if not keys:
-        default = _default(schema, entry, (), ())
-        if default is None or default == missing:
-            return None
-        value = lit(default).cast(typed).alias("value")
-        return every.project(*(col(d) for d in entry.dims), value)
-    held = record.properties[subject]
-    combos = held.project(*(col(k) for k in keys)).distinct().fetchall()
-    differing = [
-        (combo, default)
-        for combo in combos
-        if (default := _default(schema, entry, keys, combo)) is not None
-        and default != missing
-    ]
-    if not differing:
-        return None
-    defaults = values_relation(
-        record.con,
-        [*keys, "value"],
-        [[*(lit(c) for c in combo), lit(d)] for combo, d in differing],
-    ).set_alias("t")
-    labelled = (
-        held.set_alias("s")
-        .join(
-            defaults,
-            ex_all(col("s", k).cast(sqltypes.VARCHAR) == col("t", k) for k in keys),
-        )
-        .project(
-            col("s", subject).alias("_label"),
-            col("t", "value").cast(typed).alias("value"),
-        )
-    )
-    return (
-        every.set_alias("c")
-        .join(labelled.set_alias("d"), col("c", subject) == col("d", "_label"))
-        .project(*(col("c", d) for d in entry.dims), col("d", "value"))
-    )
-
-
-def _default(
-    schema: Schema, entry: _Entry, keys: tuple[str, ...], combo: tuple[Any, ...]
-) -> Any:
-    """`entry`'s default for a label of the categories `combo`, None where it has none."""
-    name = f"{entry.subject}.{entry.source}" if entry.subject else entry.source
-    categories = {k: str(c) for k, c in zip(keys, combo, strict=True) if c is not None}
-    default = schema.default_for(name, **categories)
-    if isinstance(default, float) and math.isnan(default):
-        return None
-    return default
-
-
-def _coordinates(record: RecordLike, dims: tuple[str, ...]) -> DuckDBPyRelation:
-    """Every coordinate over `dims`: the labels of each, crossed."""
-    every = record.dimensions[dims[0]].project(col(dims[0]))
-    for d in dims[1:]:
-        every = every.cross(record.dimensions[d].project(col(d)))
-    return every
