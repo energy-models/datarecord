@@ -25,6 +25,9 @@ All notable changes to datarecord are documented here. The format follows
 
 ### Fixed
 
+- `datarecord` imports again against mathspec from #1060 on. A declared name
+  now follows `mathspec.spec.is_name`, which also refuses mathspec's reserved
+  words and operator names.
 - The PyPSA tool takes a type's port names from `pypsa.components.port_table`
   where PyPSA has it, and no longer raises `AttributeError` on such a PyPSA.
 - `PyPSA.to_datarecord` refuses a time series whose column names no

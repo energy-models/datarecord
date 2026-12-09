@@ -22,7 +22,6 @@ from __future__ import annotations
 import hashlib
 import json
 import operator
-import re
 import threading
 from collections.abc import Callable, Container, Iterable, Mapping
 from functools import cached_property, reduce, wraps
@@ -34,7 +33,7 @@ from duckdb import ConstantExpression as lit
 from duckdb import DuckDBPyConnection, DuckDBPyRelation, Expression, sqltypes
 from duckdb import StarExpression as star
 from duckdb.sqltypes import DuckDBPyType
-from mathspec._expression_parser import NAME
+from mathspec.spec import is_name
 from pydantic import Field, field_validator, model_validator
 
 from datarecord.duck import empty_relation, fn
@@ -118,14 +117,17 @@ Notes
 def _misnamed(name: str) -> str | None:
     """Why `name` cannot be a declared dimension, field or attribute, if so.
 
-    mathspec's `NAME` is the rule, since an expression must be able to write
+    mathspec's `is_name` is the rule, since an expression must be able to write
     the name; it also keeps a dimension's name usable unquoted in the fold's shared
     table names (`_fold_name`).
     """
     if name.startswith("_"):
         return "starts with `_`, kept for the columns a fold adds and drops"
-    if re.fullmatch(NAME, name) is None:
-        return "is not a name: use only ASCII letters, digits and `_`, starting with a letter"
+    if not is_name(name):
+        return (
+            "is not a name: use only ASCII letters, digits and `_`, starting with a letter, "
+            "and no word mathspec reserves"
+        )
     if name.lower() in RESERVED:
         return f"is `{name.lower()}`, a column datarecord writes into every record"
     return None
