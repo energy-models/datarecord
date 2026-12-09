@@ -38,7 +38,7 @@ This breaks existing schemas. `period` in `partial` changes how every series ove
 
 A tuple of a multi-dimension outside `partial` is whole, NULL, or sets every field named in `partial` and leaves the others NULL. The broadcast rule applies per field: `{2040, NULL}` covers every tuple of 2040, and a whole tuple is more specific. The writer refuses any other partly NULL tuple. `snapshot.period` is NULL exactly where the tuple is NULL.
 
-`flags` name the plain `period`. A whole tuple puts `snapshot` and `period` in `varies`, `{p, NULL}` puts `period` in `varies` and `snapshot` in `broadcast`, and a NULL tuple puts `snapshot` in `broadcast`. `settle` expands `period` in `varies` without `snapshot` per period, joining on `period` alone.
+`flags` name the plain `period`. A whole tuple puts `snapshot` and `period` in `varies`, `{p, NULL}` puts `period` in `varies` and `snapshot` in `broadcast`, and a NULL tuple puts `snapshot` in `broadcast`.
 
 ### The owner map
 
@@ -58,6 +58,20 @@ Over a series the network makes static, `to_datarecord(n, con, base=...)` writes
 ### Selections
 
 When `select` squeezes `period`, a struct whose remaining fields are all NULL becomes NULL, so `{2030, NULL}` reads as a NULL `snapshot`. Where a NULL tuple of the base also applies, the selection keeps the `{2030, NULL}` row, the more specific. `lift` puts `{2030, NULL}` back only where the squeezed field is named in `partial`, and leaves `snapshot` NULL otherwise, since the writer refuses that tuple there.
+
+### Settling
+
+[`settle`](../../reference/record.md#settle) treats each dimension in `labels` by whether it is in `varies`, `broadcast` or both. A multi-dimension with a field named in `partial` is treated per field instead. A row expands over the tuples that match the fields it sets: a whole tuple matches itself, `{p, NULL}` every tuple of `p`, and a NULL tuple every tuple. The pattern of set dimensions that picks the most specific row has a bit for `period`, which `{p, NULL}` and whole tuples set, and one for `snapshot`, which whole tuples alone set.
+
+| An entity's rows                       | `settle` returns                                                                                       |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `{p, NULL}` alone                      | the value at each tuple of `p`                                                                         |
+| `{p, NULL}` and whole tuples of `q`    | each period settled by its own rows                                                                    |
+| a NULL tuple beside the others         | the more specific row at each tuple, and the NULL tuple's value only in periods no other row sets      |
+| two rows with one pattern at one tuple | both rows, as today, and `{p, NULL}` beside a whole tuple is no such pair, since their patterns differ |
+| no row in a period                     | no row there. `build` takes the static value                                                           |
+
+Where `period` is in `varies` and `snapshot` is not, `settle` joins on `period` alone. `filter=False` keeps a `{p, NULL}` row whose period is outside `labels` as written.
 
 ### The PyPSA tool
 
@@ -94,11 +108,12 @@ solved = store.commit(results, parent=inputs)
 1. `Schema`: derive per multi-dimension outside `partial` its fields named in `partial`, and refuse the attributes above. `_refuse_unfilled`, `_outside`, `_outside_partial` and `_complete_outside_partial` read it.
 2. The fold and the read: take `period` from `snapshot.period` where the map is built. In `_joined`, the raw row has no `period` column, so the join compares and projects `snapshot.period` for the index column `period`.
 3. The third state of a tuple: the writer's checks, flags, `settle`, `build`, `select`'s `snapshot` and `timestep` filters, and `WorkingRecord`'s field handling.
-4. The PyPSA tool: add `period`, narrow `_elsewhere`, write `{p, NULL}` in a change-only export, and subtract from `_unheld`'s `varies` the dimensions in `partial` that the attribute's multi-dimensions' fields are named like.
+4. The PyPSA tool: settle `snapshot` before `_series_frame` places rows, read only a wholly NULL `snapshot` as static in `_assign_static`, add `period`, narrow `_elsewhere`, write `{p, NULL}` in a change-only export, and subtract from `_unheld`'s `varies` the dimensions in `partial` that the attribute's multi-dimensions' fields are named like.
 5. Tests: two of three fields named in `partial`, every field named, `from_period: period`, both refusals, and `tests/test_owner_map.py`'s cases with `period` in `partial`.
 
 The checks:
 
+- New cases in `tests/settle_cases.json` for each row of the settling table, run with exact and with overstated flags.
 - A results layer of one period has no row at another period, and its revision's settled values equal today's at every coordinate.
 - On a record with `{p, NULL}` rows, a read filtered on `period` still prunes row groups, which needs DuckDB to push a filter on a struct's field into the scan.
 - On a multi-period record the size of PyPSA-Eur, with and without `period` in `partial`: bytes and read time over P per-period layers, plan time, and a static attribute's read.
