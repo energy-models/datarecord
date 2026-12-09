@@ -641,10 +641,11 @@ class WorkingRecord(Record):
     def _outside_partial(self, attribute: str) -> tuple[str, ...]:
         """`AttributeSpec.dims` minus the owner map's index - the value axes outside `partial`.
 
-        The complement of `owned_per`: along a dimension the attribute varies over
-        but that is not in `partial_dimensions` (a `timestep` or `connection`
-        outside `partial`), a patch to one value restates the attribute's
-        whole extent along it.
+        Of the dimensions the attribute varies over, those outside `owned_per`:
+        along one (a `timestep` or `connection` outside `partial`, or a
+        `snapshot` whose `period` field is in it), a patch to one value
+        restates the attribute's whole extent along it within the labels it is
+        owned per.
 
         Notes
         -----
@@ -1487,26 +1488,29 @@ class WorkingRecord(Record):
             .project(*map(col, dims))
             .distinct()
         )
-        parts = []
-        for row_pattern in null_patterns(rows, dims):
-            for earlier_pattern in null_patterns(earlier, dims):
-                if row_pattern <= earlier_pattern or earlier_pattern <= row_pattern:
-                    continue
-                shared = row_pattern & earlier_pattern
-                on = [col("r", c) == col("e", c) for c in dims if c in shared]
-                met = join_on(
-                    rows.filter(has_pattern(dims, row_pattern)).set_alias("r"),
-                    earlier.filter(has_pattern(dims, earlier_pattern)).set_alias("e"),
-                    on,
-                )
-                parts.append(
-                    met.project(
-                        *(coalesce(col("r", c), col("e", c)).alias(c) for c in dims),
-                        *(col("r", c) for c in ("attribute", "breakpoint", "value")),
-                    )
-                )
-        if not parts:
+        crossing = [
+            (row_pattern, earlier_pattern)
+            for row_pattern in null_patterns(rows, dims)
+            for earlier_pattern in null_patterns(earlier, dims)
+            if not (row_pattern <= earlier_pattern or earlier_pattern <= row_pattern)
+        ]
+        if not crossing:
             return
+        parts = []
+        for row_pattern, earlier_pattern in crossing:
+            shared = row_pattern & earlier_pattern
+            on = [col("r", c) == col("e", c) for c in dims if c in shared]
+            met = join_on(
+                rows.filter(has_pattern(dims, row_pattern)).set_alias("r"),
+                earlier.filter(has_pattern(dims, earlier_pattern)).set_alias("e"),
+                on,
+            )
+            parts.append(
+                met.project(
+                    *(coalesce(col("r", c), col("e", c)).alias(c) for c in dims),
+                    *(col("r", c) for c in ("attribute", "breakpoint", "value")),
+                )
+            )
         meets = (
             reduce(DuckDBPyRelation.union, parts)
             .distinct()
@@ -1652,11 +1656,11 @@ class WorkingRecord(Record):
             if c in self.schema.dimensions
             and self._base.dimensions[c].limit(1).fetchall()
         ]
-        named = staged.filter(
-            ex_all(col(c).isnotnull() for c in ("attribute", *labelled))
-        )
         base = self._base.attributes[attribute]
-        carried = uncovered(_reaching(base, named, scope, axes), staged, columns)
+        reached = _within_drawn(
+            self.schema, attribute, staged, base, scope, labelled, axes
+        )
+        carried = uncovered(reached, staged, columns)
         self._insert(carried, table, {})
         spread = _spread(self.con.table(table), base, scope, present, columns)
         if spread is not None:
@@ -2277,6 +2281,46 @@ _POSITION = "_position"
 # A staging kind, so it becomes part of a table name: no punctuation a SQL
 # identifier would need quoting for, and no collision with `_ATTRIBUTES`.
 _AXIS_PREFIX = "axis_of_"
+
+
+def _within_drawn(
+    schema: Schema,
+    attribute: str,
+    staged: DuckDBPyRelation,
+    base: DuckDBPyRelation,
+    scope: Sequence[str],
+    labelled: Sequence[str],
+    axes: Mapping[str, DuckDBPyRelation | None],
+) -> DuckDBPyRelation:
+    """`_reaching` of the staged rows naming each `labelled` scope column, scoped also by each `partial` dimension `attribute` reaches through a field.
+
+    Such a dimension is no column of `staged` or `base`, so it is drawn from
+    the field for the join and dropped after, and a label an axis of `axes`
+    fills in must agree with it: a staged row at one period carries the
+    base's other snapshots of that period, not of every period.
+
+    Notes
+    -----
+    - [partial](https://energy-models.github.io/datarecord/reference/layers/#partial)
+    - [a dimension outside `partial`](https://energy-models.github.io/datarecord/reference/resolution/#a-dimension-outside-partial)
+    """
+    columns = base.columns
+    drawn = {
+        d: schema.index_label(d, columns)
+        for d in schema.owned_per(attribute)
+        if d not in columns
+    }
+    if drawn:
+        staged = staged.project(star(), *(e.alias(d) for d, e in drawn.items()))
+        base = base.project(star(), *(e.alias(d) for d, e in drawn.items()))
+    named = staged.filter(
+        ex_all(col(c).isnotnull() for c in ("attribute", *labelled, *drawn))
+    )
+    reached = _reaching(base, named, [*scope, *drawn], axes)
+    if not drawn:
+        return reached
+    agree = ex_all(col(d).isnull() | (e == col(d)) for d, e in drawn.items())
+    return reached.filter(agree).project(*map(col, columns))
 
 
 def _reaching(
