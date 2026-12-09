@@ -20,7 +20,7 @@ A layer restates a multi-dimension outside `partial` whole within each label of 
 
 ## Motivation
 
-A myopic workflow solves one investment period at a time. It selects `record.select(period=2030)`, solves the network, and commits `to_datarecord(n, con, results_only=True, base=view)` as a child. `snapshot` is outside `partial`, so a layer restates each series it touches whole, and the results writer fills the other periods with `base`'s values ([issue #218](https://github.com/energy-models/datarecord/issues/218)). In a chain of P solves, the k-th layer restates the k − 1 periods solved before it.
+A myopic workflow solves one investment period at a time. It solves `record.select(period=2030)` and commits `to_datarecord(n, con, results_only=True, base=view)` as a child. `snapshot` is outside `partial`, so a layer restates each series it touches whole, and the results writer fills the other periods with `base`'s values ([issue #218](https://github.com/energy-models/datarecord/issues/218)). In a chain of P solves, the k-th layer restates the k − 1 periods solved before it.
 
 `period` in `partial` does not help today: a series is over `snapshot`, and the owner map's index is `attribute.dims ∩ partial`.
 
@@ -29,25 +29,25 @@ A myopic workflow solves one investment period at a time. It selects `record.sel
 ### The schema
 
 - The rule holds for every multi-dimension outside `partial` and every dimension in it. A field `from_period: period` is not named in `partial`. `Schema` derives the fields named in `partial` per multi-dimension.
-- A multi-dimension with every field named in `partial` behaves as if it were in `partial`.
-- datarecord refuses an attribute over a dimension in `partial` and a multi-dimension with a field named like it, which `Schema`'s check on an attribute's `dims` already does. It also refuses an attribute over two multi-dimensions with a field named like one dimension in `partial`. Either attribute's owner map column would have two sources that may disagree.
+- A multi-dimension with every field named in `partial` is patched per tuple. Its properties still cannot categorise, and the fold drops rows by removed field labels, not removed tuples, so a tuple removed and added again gets its old values back.
+- datarecord refuses an attribute over a dimension in `partial` and a multi-dimension with a field named like it, as today. It also refuses an attribute over two multi-dimensions outside `partial` with a field named like one dimension in `partial`. Each would give an owner map column two sources that may disagree.
 
-This breaks existing schemas. `period` in `partial` changes how every series over `snapshot` is restated. `connection` over `(entity, bus)` outside `partial` becomes whole within each entity and bus in `partial`, where [layers](../../reference/layers.md#partial) has a layer restate every connection's value. PyPSA has `connection` in `partial` and is unaffected. Nothing in the code recognises a `resolved/` map written before this change, which is read wrongly until you materialise it again.
+This breaks existing schemas. `period` in `partial` changes how every series over `snapshot` is restated. `connection` over `(entity, bus)` outside `partial` becomes whole within each entity and bus in `partial`, not every connection at once ([layers](../../reference/layers.md#partial)). PyPSA has `connection` in `partial` and is unaffected. Nothing in the code recognises a `resolved/` map written before this change, which is read wrongly until you materialise it again.
 
 ### Tuples
 
 A tuple of a multi-dimension outside `partial` is whole, NULL, or sets every field named in `partial` and leaves the others NULL. The broadcast rule applies per field: `{2040, NULL}` covers every tuple of 2040, and a whole tuple is more specific. The writer refuses any other partly NULL tuple. `snapshot.period` is NULL exactly where the tuple is NULL.
 
-A `{p, NULL}` row puts `period` in `varies` and `snapshot` in `broadcast`. `snapshot` is in `varies` only for a whole tuple.
+`flags` name the plain `period`. A whole tuple puts `snapshot` and `period` in `varies`, `{p, NULL}` puts `period` in `varies` and `snapshot` in `broadcast`, and a NULL tuple puts `snapshot` in `broadcast`. `settle` expands `period` in `varies` without `snapshot` per period, joining on `period` alone.
 
 ### The owner map
 
 Its index stays the dimensions in `partial` with `attribute`. A map row of an attribute over `snapshot` takes its `period` from `snapshot.period`. The fold's three steps are unchanged.
 
-- The fold refuses a layer that leaves `snapshot` NULL over a parent row that sets `period`, as it refuses a NULL along a dimension outside `partial` today. A constant over a parent's per-period series is written once per period as `{p, NULL}`, so the deeper layer's value applies.
+- The fold refuses a layer that leaves `snapshot` NULL over a parent row that sets `period`. A constant over a parent's per-period series is written once per period as `{p, NULL}`, so the deeper layer's value applies.
 - A crossing that leaves `snapshot` NULL on one side is filled at the field. Over a parent's `(gas, NULL)` series in 2030, a child's constant `(gas, high)` is written at `(gas, high, {2030, NULL})`.
 - Step 1 drops each parent map row whose `period` is a removed period. A removed tuple whose period stays is dropped at read, as now.
-- A map folded under a schema without `period` in `partial` has `period` NULL on series rows. When a child adds it, the fold splits each such row that varies along `snapshot` by the periods its layer wrote.
+- When a child adds `period` to `partial`, the fold splits each parent series row, NULL on `period`, by the periods its layer wrote.
 
 ### Edits
 
@@ -57,7 +57,7 @@ Over a series the network makes static, `to_datarecord(n, con, base=...)` writes
 
 ### Selections
 
-When `select` squeezes `period`, a struct whose remaining fields are all NULL becomes NULL, so `{2030, NULL}` reads as a NULL `snapshot`. `lift` puts back `{2030, NULL}`.
+When `select` squeezes `period`, a struct whose remaining fields are all NULL becomes NULL, so `{2030, NULL}` reads as a NULL `snapshot`. Where a NULL tuple of the base also applies, the selection keeps the `{2030, NULL}` row, the more specific. `lift` puts `{2030, NULL}` back only where the squeezed field is named in `partial`, and leaves `snapshot` NULL otherwise, since the writer refuses that tuple there.
 
 ### The PyPSA tool
 
@@ -67,7 +67,7 @@ When `select` squeezes `period`, a struct whose remaining fields are all NULL be
 
 ## Rationale
 
-The rule follows the dimension, so `partial` keeps one meaning and the owner map its index: a layer overrides one value per label of `period`.
+The rule follows the dimension, so `partial` keeps one meaning and the owner map its index.
 
 A partly NULL tuple keeps the broadcast rule along `timestep`. Without it, a constant over a parent's series would be written per timestep, or leave the parent's older series in force.
 
@@ -76,7 +76,7 @@ A partly NULL tuple keeps the broadcast rule along `timestep`. Without it, a con
 The costs:
 
 - The owner map has P times as many rows for each series attribute.
-- `_choices` ranges over `2^len(partial)` patterns for every shape, which one more dimension doubles.
+- `_choices` ranges over `2^len(partial)` patterns for every shape, twice as many.
 - A read of a series plans one more `_joined` branch, for rows that leave `period` NULL.
 
 ## Usage
@@ -93,20 +93,20 @@ solved = store.commit(results, parent=inputs)
 
 1. `Schema`: derive per multi-dimension outside `partial` its fields named in `partial`, and refuse the attributes above. `_refuse_unfilled`, `_outside`, `_outside_partial` and `_complete_outside_partial` read it.
 2. The fold and the read: take `period` from `snapshot.period` where the map is built. In `_joined`, the raw row has no `period` column, so the join compares and projects `snapshot.period` for the index column `period`.
-3. The third state of a tuple: the writer's tuple check and its check of rows at one coordinate, `broadcast` flags, `settle` and `build`, `select` with a `snapshot` or `timestep` filter, and the field handling of `WorkingRecord`.
-4. The PyPSA tool: add `period`, narrow `_elsewhere`, write `{p, NULL}` in a change-only export.
+3. The third state of a tuple: the writer's checks, flags, `settle`, `build`, `select`'s `snapshot` and `timestep` filters, and `WorkingRecord`'s field handling.
+4. The PyPSA tool: add `period`, narrow `_elsewhere`, write `{p, NULL}` in a change-only export, and subtract from `_unheld`'s `varies` the dimensions in `partial` that the attribute's multi-dimensions' fields are named like.
 5. Tests: two of three fields named in `partial`, every field named, `from_period: period`, both refusals, and `tests/test_owner_map.py`'s cases with `period` in `partial`.
 
 The checks:
 
 - A results layer of one period has no row at another period, and its revision's settled values equal today's at every coordinate.
 - On a record with `{p, NULL}` rows, a read filtered on `period` still prunes row groups, which needs DuckDB to push a filter on a struct's field into the scan.
-- On a multi-period record the size of PyPSA-Eur, with and without `period` in `partial`: bytes and read time over a chain of P per-period layers, plan time, and a static attribute's read as control.
+- On a multi-period record the size of PyPSA-Eur, with and without `period` in `partial`: bytes and read time over P per-period layers, plan time, and a static attribute's read.
 
 ## Rejected ideas
 
 - `snapshot` whole in `partial`, for the cost and the mixed solves given above.
-- `partial` spelling a field, as `snapshot.period`. It adds a struct column to the index for what the dimension already says.
+- `partial` spelling a field, as `snapshot.period`, which adds a struct column to the index.
 - Series over the flat dimensions `period` and `timestep`. Periods may have different timesteps, which a product of two axes cannot state, and a snapshot's properties need a tuple.
 - `partial` per attribute. The owner map's index would vary per attribute, where the fold needs one fixed index ([open questions](../../about/open-questions.md#should-partial-ever-be-per-attribute)).
 - Leaving it as it is, with layers that grow with the periods solved before.
