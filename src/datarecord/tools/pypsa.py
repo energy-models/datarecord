@@ -22,8 +22,8 @@ import math
 import operator
 import re
 import warnings
-from collections.abc import Callable, Container, Iterable, Mapping, Sequence
-from contextlib import ExitStack
+from collections.abc import Callable, Container, Iterable, Iterator, Mapping, Sequence
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from functools import cache, cached_property, reduce
 from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple
@@ -577,29 +577,28 @@ def _one_labelled(record: RecordLike) -> dict[str, DuckDBPyRelation]:
 
 @dataclass(frozen=True)
 class Index:
-    """A pandas Index paired with a DuckDB relation carrying `_pos`, its row position, to restore its order."""
+    """A pandas Index and a temporary DuckDB table of its entries with `_pos`, their row position, valid inside the `with` block of `Index.of`."""
 
     index: pd.Index
     rel: DuckDBPyRelation
 
     @classmethod
+    @contextmanager
     def of(
         cls,
         index: pd.Index,
         con: DuckDBPyConnection,
         keys: pd.DataFrame | None = None,
-    ) -> Index:
-        """`index` keyed by its own levels, or by `keys`, one row per entry in its order."""
-        df = index.to_frame(index=False) if keys is None else keys
-        return cls(index, con.from_df(df).project(star(), _POS))
+    ) -> Iterator[Index]:
+        """`index` keyed by its own levels, or by `keys`, one row per entry in its order, as a temporary table for the `with` block.
 
-    def left_join(self, other: DuckDBPyRelation, on: Sequence[str]) -> DuckDBPyRelation:
-        """LEFT JOIN `other` onto this index, restored to `index`'s row order."""
-        return self.rel.join(
-            other,
-            ex_all(col(self.rel.alias, f) == col(other.alias, f) for f in on),
-            how="left",
-        ).order(col(self.rel.alias, "_pos"))
+        Notes
+        -----
+        - [why DuckDB must be able to estimate each relation](https://energy-models.github.io/datarecord/about/storage/#why-duckdb-must-be-able-to-estimate-each-relation)
+        """
+        df = index.to_frame(index=False) if keys is None else keys
+        with scratch_table(con, con.from_df(df).project(star(), _POS)) as rel:
+            yield cls(index, rel)
 
 
 def _assign_static(
@@ -716,26 +715,36 @@ def _series_frame(
     component into `dynamic`. A row is placed by the positions of its
     snapshot and entity, so a name never becomes an SQL identifier. A
     multi-dimension snapshot is matched by its fields (`NetworkShape.snapshots`).
+
+    The frame is allocated first and the rows are scattered into it batch by
+    batch, so a build holds about the frame and one batch, not every row's
+    positions beside it.
     """
     group_by = list(shape.snapshots.columns)
     keys = shape.index_names
-    columns = Index.of(static_index.set_names(keys), con).rel.set_alias("k")
     rows = unpacked(shape.schema, SNAPSHOT, rows).set_alias("r")
-    placed = (
-        rows.join(columns, ex_all(col("r", k) == col("k", k) for k in keys))
-        .join(
-            snapshots.rel.set_alias("s"),
-            ex_all(col("r", g) == col("s", g) for g in group_by),
+    on_keys = ex_all(col("r", k) == col("k", k) for k in keys)
+    with Index.of(static_index.set_names(keys), con) as labelled:
+        columns = labelled.rel.set_alias("k")
+        stamps = snapshots.rel.set_alias("s")
+        held = rows.project(*(col(k) for k in keys)).distinct().set_alias("r")
+        present = np.sort(held.join(columns, on_keys).fetchnumpy()["_pos"])
+        slot = np.zeros(len(static_index) + 1, dtype=np.int64)
+        slot[present] = np.arange(len(present))
+        wide = np.full((len(snapshots.index), len(present)), np.nan)
+        placed = (
+            rows.join(columns, on_keys)
+            .join(stamps, ex_all(col("r", g) == col("s", g) for g in group_by))
+            .project(
+                col("s", "_pos"), col("k", "_pos").alias("_col"), col("r", "value")
+            )
         )
-        .project(col("s", "_pos"), col("k", "_pos").alias("_col"), col("r", "value"))
-        .fetchnumpy()
+        for batch in placed.to_arrow_reader():
+            pos, column, value = (a.to_numpy() for a in batch.columns)
+            wide[pos - 1, slot[column]] = value
+    return pd.DataFrame(
+        wide, index=snapshots.index, columns=static_index[present - 1], copy=False
     )
-    taken = np.zeros(len(static_index) + 1, dtype=bool)
-    taken[placed["_col"]] = True
-    present = np.flatnonzero(taken)
-    wide = np.full((len(snapshots.index), len(present)), np.nan)
-    wide[placed["_pos"] - 1, np.cumsum(taken)[placed["_col"]] - 1] = placed["value"]
-    return pd.DataFrame(wide, index=snapshots.index, columns=static_index[present - 1])
 
 
 # -- build -------------------------------------------------------------------
@@ -1309,21 +1318,21 @@ def _add_component_type(
     con: DuckDBPyConnection,
 ) -> None:
     """Assign one type's static frame, then its series."""
-    scenarios = Index.of(n.scenarios, con)
-    static_df = _assign_static(static, attributes, shape, scenarios, con)
+    with Index.of(n.scenarios, con) as scenarios:
+        static_df = _assign_static(static, attributes, shape, scenarios, con)
     n._import_components_from_df(static_df, ctype)
 
-    snapshots = Index.of(n.snapshots, con, shape.snapshots)
     c = n.c[ctype]
-    for attr, (long, flags) in attributes.items():
-        if SNAPSHOT not in flags.varies:
-            continue
-        ts_rows = long.filter(col(SNAPSHOT).isnotnull() & col("value").isnotnull())
-        wide = _series_frame(ts_rows, shape, snapshots, c.static.index, con)
-        if wide.columns.empty:
-            n._import_series_from_df(wide, ctype, attr)
-        else:
-            c.dynamic[attr] = _as_series(c, attr, wide)
+    with Index.of(n.snapshots, con, shape.snapshots) as snapshots:
+        for attr, (long, flags) in attributes.items():
+            if SNAPSHOT not in flags.varies:
+                continue
+            ts_rows = long.filter(col(SNAPSHOT).isnotnull() & col("value").isnotnull())
+            wide = _series_frame(ts_rows, shape, snapshots, c.static.index, con)
+            if wide.columns.empty:
+                n._import_series_from_df(wide, ctype, attr)
+            else:
+                c.dynamic[attr] = _as_series(c, attr, wide)
 
 
 def _as_series(c: pypsa.Components, attr: str, wide: pd.DataFrame) -> pd.DataFrame:
