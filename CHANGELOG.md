@@ -26,6 +26,9 @@ All notable changes to datarecord are documented here. The format follows
   by batch and no longer copies the frame, and DuckDB now hashes the small
   snapshot and column lookups rather than the rows. The full-resolution
   Europe network builds in 11 GB instead of about 40 GB.
+- The PyPSA tool's melted series carry an exact row estimate, no longer one
+  row per entity, so a join with them hashes the smaller side rather than
+  running out of memory on a full-resolution network.
 
 ## v0.1.0a3 (2026-12-01)
 
