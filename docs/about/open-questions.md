@@ -84,7 +84,7 @@ The PyPSA tool keeps a port's bus in the property `connection.bus`, so `remove` 
 
 ### May `partial` name a field of a multi-dimension?
 
-`partial` may name a multi-dimension whole. A layer overrides an attribute one value per label along each dimension in both its `dims` and `partial` ([layers](../reference/layers.md#partial)). So `period` in `partial` does not apply to a series over `snapshot`, the multi-dimension over `(period, timestep)`. A per-period, myopic re-solve then restates the whole series, every other period's values included ([tools](../reference/tools.md#writing-results)). With a field in `partial`, `p`'s index would be `(attribute, connection, period)`, and the re-solve would restate its own period's series alone. The cost is a wider index on every read of every attribute over `snapshot`.
+`partial` may name a multi-dimension whole. A layer overrides an attribute one value per label along each dimension in both its `dims` and `partial` ([layers](../reference/layers.md#partial)). So `period` in `partial` does not apply to a series over `snapshot`, the multi-dimension over `(period, timestep)`. A per-period, myopic re-solve then restates the whole series, every other period's values included ([tools](../reference/tools.md#writing-results)). With a field in `partial`, `p`'s index would be `(attribute, connection, period)`, and the re-solve would restate its own period's series alone. The cost is a wider index on every read of every attribute over `snapshot`. [DEP 42](../development/proposals/dep-0042-partial-names-a-field-of-a-multi-dimension.md) proposes `snapshot.period` in `partial`, with the owner map's index narrowing `snapshot` to `period`.
 
 ### Do selector keywords need a qualified form?
 
