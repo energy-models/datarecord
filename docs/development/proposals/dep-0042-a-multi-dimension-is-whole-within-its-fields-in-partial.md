@@ -32,7 +32,7 @@ A myopic workflow solves one investment period at a time. It solves `record.sele
 - A multi-dimension with every field named in `partial` is patched per tuple. Its properties still cannot categorise, and the fold drops rows by removed field labels, not removed tuples, so a tuple removed and added again gets its old values back.
 - datarecord refuses an attribute over a dimension in `partial` and a multi-dimension with a field named like it, as today. It also refuses an attribute over two multi-dimensions outside `partial` with a field named like one dimension in `partial`. Each would give an owner map column two sources that may disagree.
 
-This breaks existing schemas. `period` in `partial` changes how every series over `snapshot` is restated. `connection` over `(entity, bus)` outside `partial` becomes whole within each entity and bus in `partial`, not every connection at once ([layers](../../reference/layers.md#partial)). PyPSA has `connection` in `partial` and is unaffected. Nothing in the code recognises a `resolved/` map written before this change, which is read wrongly until you materialise it again.
+This breaks existing schemas. `period` in `partial` changes how every series over `snapshot` is restated. `connection` over `(entity, bus)` outside `partial` becomes whole within each entity and bus in `partial`, not every connection at once ([layers](../../reference/layers.md#partial)). datarecord reads a `resolved/` map written before this change wrongly until you materialise it again.
 
 ### Tuples
 
@@ -42,34 +42,36 @@ A tuple of a multi-dimension outside `partial` is whole, NULL, or sets every fie
 
 ### The owner map
 
-Its index stays the dimensions in `partial` with `attribute`. A map row of an attribute over `snapshot` takes its `period` from `snapshot.period`. The fold's three steps are unchanged.
+Its index stays the dimensions in `partial` with `attribute`. A map row of an attribute over `snapshot` takes its `period` from `snapshot.period`. In step 2 of the fold, a row with `period` set counts as setting `snapshot`.
 
-- The fold refuses a layer that leaves `snapshot` NULL over a parent row that sets `period`. A constant over a parent's per-period series is written once per period as `{p, NULL}`, so the deeper layer's value applies.
-- A crossing that leaves `snapshot` NULL on one side is filled at the field. Over a parent's `(gas, NULL)` series in 2030, a child's constant `(gas, high)` is written at `(gas, high, {2030, NULL})`.
+- A child's `{p, NULL}` at a parent's map row, with the same labels on `partial`, therefore replaces the series of `p`, as a constant replaces a series today.
+- The fold refuses a NULL tuple over a parent row that sets `period`, unless the layer also holds `{p, NULL}` there, or whole tuples as below.
+- A child's map row may set a dimension in `partial` that the parent's leaves NULL, as `(gas, high, 2030)` does under `(gas, NULL, 2030)`. The parent's row then stays, and the fold refuses `{p, NULL}` over its rows that set `timestep`. The layer writes whole tuples along the parent's timesteps of `p`, as today.
 - Step 1 drops each parent map row whose `period` is a removed period. A removed tuple whose period stays is dropped at read, as now.
 - When a child adds `period` to `partial`, the fold splits each parent series row, NULL on `period`, by the periods its layer wrote.
 
 ### Edits
 
-`set` restates a map row within its period alone. `set("p_max_pu", series, entity="gas")` over some timesteps of 2030 stages gas's other 2030 timesteps and leaves 2040 to the parent. A constant over a base series is staged as one NULL tuple and once as `{p, NULL}` per period the base sets, so it also replaces a NULL-snapshot constant of the base. Where the base has no series, `set` stages the NULL tuple alone.
+`set` restates a map row within its period alone. `set("p_max_pu", series, entity="gas")` over some timesteps of 2030 stages gas's other 2030 timesteps and leaves 2040 to the parent. A constant over a base series is staged as one NULL tuple and once as `{p, NULL}` per period the base sets, so it also replaces a NULL-snapshot constant of the base. A constant that sets a dimension in `partial` the base's series leaves NULL, such as `scenario`, is staged as whole tuples along the base's timesteps. Where the base has no series, `set` stages the NULL tuple alone.
 
-Over a series the network makes static, `to_datarecord(n, con, base=...)` writes one row with `snapshot` NULL. The fold would refuse that row alone, so the export adds `{p, NULL}` per period.
+Over a series the network makes static, `to_datarecord(n, con, base=...)` writes one row with `snapshot` NULL. The fold would refuse that row alone, so the export adds `{p, NULL}` per period, or whole tuples where the fold requires them.
 
 ### Selections
 
-When `select` squeezes `period`, a struct whose remaining fields are all NULL becomes NULL, so `{2030, NULL}` reads as a NULL `snapshot`. Where a NULL tuple of the base also applies, the selection keeps the `{2030, NULL}` row, the more specific. `lift` puts `{2030, NULL}` back only where the squeezed field is named in `partial`, and leaves `snapshot` NULL otherwise, since the writer refuses that tuple there.
+When `select` squeezes `period`, a struct whose remaining fields are all NULL becomes NULL, so `{2030, NULL}` reads as a NULL `snapshot`. Where a NULL tuple of the base also applies, the selection keeps the `{2030, NULL}` row, the more specific. `lift` puts `{2030, NULL}` back only where the squeezed field is named in `partial`, and leaves `snapshot` NULL otherwise.
 
 ### Settling
 
 [`settle`](../../reference/record.md#settle) treats each dimension in `labels` by whether it is in `varies`, `broadcast` or both. A multi-dimension with a field named in `partial` is treated per field instead. A row expands over the tuples that match the fields it sets: a whole tuple matches itself, `{p, NULL}` every tuple of `p`, and a NULL tuple every tuple. The pattern of set dimensions that picks the most specific row has a bit for `period`, which `{p, NULL}` and whole tuples set, and one for `snapshot`, which whole tuples alone set.
 
-| An entity's rows                       | `settle` returns                                                                                       |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `{p, NULL}` alone                      | the value at each tuple of `p`                                                                         |
-| `{p, NULL}` and whole tuples of `q`    | each period settled by its own rows                                                                    |
-| a NULL tuple beside the others         | the more specific row at each tuple, and the NULL tuple's value only in periods no other row sets      |
-| two rows with one pattern at one tuple | both rows, as today, and `{p, NULL}` beside a whole tuple is no such pair, since their patterns differ |
-| no row in a period                     | no row there. `build` takes the static value                                                           |
+| An entity's rows                                                   | `settle` returns                                                                                  |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| `{p, NULL}` alone                                                  | the value at each tuple of `p`                                                                    |
+| `{p, NULL}` and whole tuples of `q`                                | each period settled by its own rows                                                               |
+| a NULL tuple beside the others                                     | the more specific row at each tuple, and the NULL tuple's value only in periods no other row sets |
+| two rows with one pattern at one tuple                             | both rows, as today                                                                               |
+| whole tuples at `(gas, high)` over a parent's `(gas, NULL)` series | the child's rows at `high`, as the fold refuses `{p, NULL}` there                                 |
+| no row in a period                                                 | no row there                                                                                      |
 
 Where `period` is in `varies` and `snapshot` is not, `settle` joins on `period` alone. `filter=False` keeps a `{p, NULL}` row whose period is outside `labels` as written.
 
@@ -83,13 +85,12 @@ Where `period` is in `varies` and `snapshot` is not, `settle` joins on `period` 
 
 The rule follows the dimension, so `partial` keeps one meaning and the owner map its index.
 
-A partly NULL tuple keeps the broadcast rule along `timestep`. Without it, a constant over a parent's series would be written per timestep, or leave the parent's older series in force.
+A partly NULL tuple keeps the broadcast rule along `timestep`. Without it, a constant replacing a parent's series would be written per timestep, or leave the parent's older series in force.
 
 `snapshot` stays outside `partial` for two reasons. The owner map contains map rows as written, so a full series would write one map row per snapshot, and every read joins that map. In a benchmark of 4 periods, 730 timesteps and 100 entities, `p` has 100 map rows today, 400 with `period` and about 292,000 with `snapshot`. Under the period rule each period's series also comes from one layer, which is one solve. Per snapshot, a results layer missing hours would leave an older solve's values there without notice.
 
 The costs:
 
-- The owner map has P times as many rows for each series attribute.
 - `_choices` ranges over `2^len(partial)` patterns for every shape, twice as many.
 - A read of a series plans one more `_joined` branch, for rows that leave `period` NULL.
 
@@ -109,7 +110,7 @@ solved = store.commit(results, parent=inputs)
 2. The fold and the read: take `period` from `snapshot.period` where the map is built. In `_joined`, the raw row has no `period` column, so the join compares and projects `snapshot.period` for the index column `period`.
 3. The third state of a tuple: the writer's checks, flags, `settle`, `build`, `select`'s `snapshot` and `timestep` filters, and `WorkingRecord`'s field handling.
 4. The PyPSA tool: settle `snapshot` before `_series_frame` places rows, read only a wholly NULL `snapshot` as static in `_assign_static`, add `period`, narrow `_elsewhere`, write `{p, NULL}` in a change-only export, and subtract from `_unheld`'s `varies` the dimensions in `partial` that the attribute's multi-dimensions' fields are named like.
-5. Tests: two of three fields named in `partial`, every field named, `from_period: period`, both refusals, and `tests/test_owner_map.py`'s cases with `period` in `partial`.
+5. Tests: two of three fields named in `partial`, every field named, `from_period: period`, the refusals, and `tests/test_owner_map.py`'s cases with `period` in `partial`.
 
 The checks:
 
@@ -123,7 +124,7 @@ The checks:
 - `snapshot` whole in `partial`, for the cost and the mixed solves given above.
 - `partial` spelling a field, as `snapshot.period`, which adds a struct column to the index.
 - Series over the flat dimensions `period` and `timestep`. Periods may have different timesteps, which a product of two axes cannot state, and a snapshot's properties need a tuple.
-- `partial` per attribute. The owner map's index would vary per attribute, where the fold needs one fixed index ([open questions](../../about/open-questions.md#should-partial-ever-be-per-attribute)).
+- `partial` per attribute, which the fold's one fixed index rules out ([open questions](../../about/open-questions.md#should-partial-ever-be-per-attribute)).
 - Leaving it as it is, with layers that grow with the periods solved before.
 
 ## Open issues
