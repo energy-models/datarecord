@@ -216,6 +216,16 @@ def test_tables_hold_stored_rows_only(read):
     assert _rows(read["entity_sign"], "entity") == {}
 
 
+def test_tables_leave_out_a_row_without_a_value(module_store, flat_schema):
+    staged = WorkingRecord(empty_root(module_store, flat_schema).commit().record)
+    staged.add("scenario", ["base"])
+    staged.add("entity", ["g", "s"], ctype=["Generator", "Store"])
+    staged.set("p_nom", 5.0, entity="g")
+    staged.set("p_nom", float("nan"), entity="s")
+    read = tables(staged, mathspec.to_spec(fragment(flat_schema, ["p_nom"])).program)
+    assert _rows(read["p_nom"], "scenario", "entity") == {("base", "g"): 5.0}
+
+
 def test_the_engine_fills_a_default_by_category(record, flat_schema, read):
     linopy = pytest.importorskip("linopy")
     spec = {

@@ -386,7 +386,7 @@ def _table(
 
 
 def _rows(record: RecordLike, entry: _Entry, flags: Flags) -> DuckDBPyRelation:
-    """The record's rows of `entry` as its dims and `value`: a property's set rows, an attribute's settled."""
+    """The record's rows of `entry` as its dims and `value`: a property's set rows, an attribute's settled and set."""
     if entry.subject is not None:
         held = record.properties[entry.subject].filter(_set(entry.source, entry.spec))
         return held.project(
@@ -395,7 +395,9 @@ def _rows(record: RecordLike, entry: _Entry, flags: Flags) -> DuckDBPyRelation:
             lit(None).alias(BREAKPOINT),
         )
     labels = {d: record.dimensions[d] for d in entry.dims if d not in (BREAKPOINT,)}
-    settled = settle(record.attributes[entry.source], labels, flags)
+    settled = settle(record.attributes[entry.source], labels, flags).filter(
+        _set("value", entry.spec)
+    )
     if entry.curve is None:
         return settled.filter(col(BREAKPOINT).isnull())
     return settled.filter(col(BREAKPOINT).isnotnull())
