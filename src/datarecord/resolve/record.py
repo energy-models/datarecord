@@ -295,25 +295,29 @@ def _spans(
 
 
 def _within_span(
+    schema: Schema,
     drawn: Sequence[tuple[str, str, str]],
     span: Mapping[str, tuple[Any, Any]] | None,
 ) -> list[Expression]:
     """The tests that a value row's label of each dimension of `span` lies in it, read off the multi-dimension and field `drawn` names.
 
     `struct_extract` rather than a subscript: DuckDB prunes row groups and
-    folds contradicting filters on the former only.
+    folds contradicting filters on the former only. Both sides are cast to the
+    dimension's type under `schema`: a layer's file stores a dimension with
+    `one_of` as text, which does not compare in the order `_spans` took the
+    bounds in. The cast is none where the file holds the declared type.
     """
     if not span:
         return []
-    return [
-        e
-        for d, m, f in drawn
-        if d in span
-        for e in (
-            fn.struct_extract(col(m), lit(f)) >= lit(span[d][0]),
-            fn.struct_extract(col(m), lit(f)) <= lit(span[d][1]),
-        )
-    ]
+    tests = []
+    for d, m, f in drawn:
+        if d not in span:
+            continue
+        duck = schema.duck_type(schema.dimensions[d])
+        label = fn.struct_extract(col(m), lit(f)).cast(duck)
+        lo, hi = span[d]
+        tests += [label >= lit(lo).cast(duck), label <= lit(hi).cast(duck)]
+    return tests
 
 
 def _ways(dims: Sequence[str], counts: Sequence[int]) -> dict[str, tuple[bool, ...]]:
@@ -1103,7 +1107,8 @@ class Record:
             if rel is None:
                 continue
             rel = with_columns(schema, rel, *plan.columns)
-            if within := _within_span(plan.drawn, spans.get((attribute, layer_uuid))):
+            key = (attribute, layer_uuid)
+            if within := _within_span(schema, plan.drawn, spans.get(key)):
                 rel = rel.filter(ex_all(within))
             layers.append(rel.project(lit(layer_uuid).alias(LAYER_COLUMN), star()))
         if not layers:

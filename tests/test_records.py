@@ -360,12 +360,14 @@ TIMESTEPS = (0, 1)
 OWNED_PER_PERIOD = frozenset({"entity", "period"})
 
 
-def _periodic_schema(partial: frozenset[str]) -> Schema:
+def _periodic_schema(
+    partial: frozenset[str], period: Dimension = Dimension(dtype="int")
+) -> Schema:
     """`p` over `snapshot` (period, timestep)."""
     return Schema(
         dimensions={
             "entity": Dimension(dtype="str"),
-            "period": Dimension(dtype="int"),
+            "period": period,
             "timestep": Dimension(dtype="int"),
             "snapshot": Dimension(over={"period": "period", "timestep": "timestep"}),
         },
@@ -443,6 +445,25 @@ def test_a_layer_owning_periods_through_a_field_reads_only_those(store, edits):
         revision = _set_p(revision, value, periods)
     assert _resolved(revision) == _expected(edits), (
         "every period reads the deepest layer that set it, once"
+    )
+
+
+def test_a_layer_owning_enum_periods_through_a_field_reads_them(store):
+    """A `period` with `one_of` orders by declaration, `late` before `early`, against the order of the text."""
+    periods = ("late", "early")
+    enum = _periodic_schema(OWNED_PER_PERIOD, Dimension(one_of=list(periods)))
+    snapshots = [{"period": p, "timestep": t} for p in periods for t in TIMESTEPS]
+    with empty_root(store, enum).commit().record as base:
+        staged = WorkingRecord(base)
+        staged.add("entity", ["g"])
+        staged.add("timestep", list(TIMESTEPS))
+        staged.add("snapshot", snapshots)
+        staged.set(
+            "p", pd.DataFrame({"entity": "g", "snapshot": snapshots, "value": 1.0})
+        )
+        revision = store.commit(staged)
+    assert _resolved(revision) == {(p, t): 1.0 for p in periods for t in TIMESTEPS}, (
+        "the layer's span of `period` holds both labels it owns"
     )
 
 
