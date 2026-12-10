@@ -501,3 +501,38 @@ def test_period_joining_partial_reads_each_period_from_its_owner(store):
     assert _resolved(top) == _expected([(0.0, PERIODS), (0.5, (2040,))]), (
         "2040 reads the new layer, 2030 and 2050 the narrow one"
     )
+
+
+@pytest.mark.parametrize(
+    "removed", [(), (2030,)], ids=["no-removal", "a-removed-period"]
+)
+def test_snapshot_joining_partial_reads_each_period_from_its_owner(store, removed):
+    """`snapshot` joins `partial` above layers that own `p` per `period` through its field.
+
+    Notes
+    -----
+    - [extending the map to a wider schema](https://energy-models.github.io/datarecord/reference/resolution/#a-wider-schema)
+    """
+    edits = [(0.0, PERIODS), (0.5, (2040,))]
+    narrow = _periodic(store)
+    for value, periods in edits:
+        narrow = _set_p(narrow, value, periods)
+    with narrow.record as base, WorkingRecord(base) as staged:
+        staged.remove("period", list(removed))
+        narrow = store.commit(staged)
+    living = {at: v for at, v in _expected(edits).items() if at[0] not in removed}
+    assert _resolved(narrow) == living, "each period reads its owner, per period"
+    per_snapshot = _periodic_schema(OWNED_PER_PERIOD | {"snapshot"})
+    wide = empty_child(narrow, per_snapshot).commit()
+    assert _resolved(wide) == living, (
+        "the widened child reads every row the layers owning per period wrote"
+    )
+    top = _set_p(wide, 0.25, (2050,), timesteps=(0,))
+    assert _resolved(top) == living | {(2050, 0): 2050.25}, (
+        "the set snapshot reads the new layer, every other its owner per period"
+    )
+    own = ParquetLayer(top.manifest, top.store).attribute("p")
+    assert own is not None, "the layer writes `p`"
+    assert own.project("snapshot.period, snapshot.timestep").fetchall() == [
+        (2050, 0)
+    ], "owned per snapshot, the layer restates no other snapshot"
