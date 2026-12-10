@@ -2311,7 +2311,7 @@ def _within_drawn(
     labelled: Sequence[str],
     axes: Mapping[str, DuckDBPyRelation | None],
 ) -> DuckDBPyRelation:
-    """`_reaching` of the staged rows naming each `labelled` scope column, scoped also by each `partial` dimension `attribute` reaches through a field.
+    """`_reaching` of the staged rows naming each `labelled` scope column, scoped also by each `partial` dimension `attribute` reaches through a plain field.
 
     Such a dimension is no column of `staged` or `base`, so it is drawn from
     the field for the join and dropped after, and a label an axis of `axes`

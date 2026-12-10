@@ -547,7 +547,7 @@ def _extended(
     A dimension of `to` outside `shape`, new to the attributes' `dims`, sets
     `broadcast`: the rows hold NULL along it. A dimension of `joining`, joining
     `partial`, gains an index column, NULL on each row not varying along it or
-    along the multi-dimension whose field draws on it, and each row varying
+    along the multi-dimension whose plain field draws on it, and each row varying
     so is split (`_split`). `rel` itself where
     `now` changes none of these.
 

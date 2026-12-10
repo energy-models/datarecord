@@ -921,7 +921,7 @@ class Schema(_Declared):
         ValueError
             If several fields of `multi` draw on `dim`.
         """
-        fields = self._fields_over(multi, dim)
+        fields = [f for f, d in self.over(multi).items() if d == dim]
         if len(fields) > 1:
             msg = (
                 f"multi-dimension {multi!r} is over {dim!r} through {fields}, so no one "
@@ -930,16 +930,13 @@ class Schema(_Declared):
             raise ValueError(msg)
         return fields[0] if fields else None
 
-    def _fields_over(self, multi: str, dim: str) -> list[str]:
-        return [f for f, d in self.over(multi).items() if d == dim]
-
     def owned_per(self, attribute: str) -> frozenset[str]:
         """Which dimensions a layer owns `attribute` per.
 
         Derived rather than declared: `AttributeSpec.dims` says which axes the
         attribute may vary over, `partial_dimensions` the owner map's index (the
         `partial` dimensions), and ownership is each of the latter its rows hold
-        a label of, as a column or a multi-dimension's field (`index_column`). Along a
+        a label of, as a column or a multi-dimension's plain field (`index_column`). Along a
         dimension in `dims` but not the owner map's index - a value axis outside `partial`,
         like `timestep` - a patch to one of its values restates the
         attribute's entire extent along it (`_outside_partial`).
@@ -961,17 +958,18 @@ class Schema(_Declared):
     ) -> tuple[str, str | None] | None:
         """Where rows carrying `columns` hold their label of the `partial` dimension `dim`.
 
-        `(dim, None)` where they carry `dim` itself, `(multi, field)` where they
-        carry a multi-dimension outside `partial` with one field drawing on `dim`,
+        `(dim, None)` where they carry `dim` itself, `(multi, dim)` where they
+        carry a multi-dimension outside `partial` with the plain field `dim`,
         `None` where they hold no label of it, which the owner map reads as
-        every label. A multi-dimension with several fields over `dim`, like a
-        branch over `bus0` and `bus1`, holds no one label of it and counts as
-        holding none.
+        every label. A field is plain when it has the name of the dimension it
+        draws on, and aliased otherwise: a branch over `bus0` and `bus1`, or a
+        multi-dimension over `{node: bus}`, has no plain field `bus` and counts
+        as holding no label of it.
 
         Raises
         ------
         ValueError
-            If several multi-dimensions among `columns` draw on `dim`.
+            If several multi-dimensions among `columns` have the plain field `dim`.
 
         Notes
         -----
@@ -982,16 +980,14 @@ class Schema(_Declared):
             return dim, None
         partial = set(self.partial_dimensions)
         drawn = [
-            (m, fields[0])
+            (m, dim)
             for m in self.multi_dimensions
-            if m in columns
-            and m not in partial
-            and len(fields := self._fields_over(m, dim)) == 1
+            if m in columns and m not in partial and self.over(m).get(dim) == dim
         ]
         if len(drawn) > 1:
             msg = (
-                f"the multi-dimensions {[m for m, _ in drawn]} each have a field over "
-                f"the `partial` dimension {dim!r}, so a row over both has no one "
+                f"the multi-dimensions {[m for m, _ in drawn]} each have the plain field "
+                f"{dim!r}, a dimension in `partial`, so a row over both has no one "
                 f"label of {dim!r} to be owned by; list one of them in `partial` "
                 f"(https://energy-models.github.io/datarecord/reference/layers/#partial)"
             )
