@@ -27,17 +27,18 @@ All notable changes to datarecord are documented here. The format follows
   rows in the scan as it does for a plain dimension. Selecting half the
   snapshots of 17.5 million rows takes half the time it did.
 - Breaking: a dimension in `partial` sets the ownership of an attribute over a
-  multi-dimension outside `partial` with a field over it. With `snapshot` over
+  multi-dimension outside `partial` that has the dimension as a plain field, a
+  field with the name of the dimension it draws on. With `snapshot` over
   `period` and `timestep` and `partial = {"entity", "period"}`, a layer owns
   `p` over `snapshot` per entity and period, so a layer that re-solves 2050
   writes 2050's series alone, and a `WorkingRecord` edit at one snapshot
   stages that period's other snapshots and no other period. A schema with an
-  attribute over two multi-dimensions that each have a field over one
-  dimension in `partial` is refused. A multi-dimension with two fields over
-  the dimension, such as a branch over `bus0` and `bus1`, leaves its
-  attributes unowned per that dimension. A store whose schema has a field's
-  dimension in `partial` and the multi-dimension outside it, such as `entity`
-  in `partial` with `connection` outside it, no longer reads; export it again.
+  attribute over two multi-dimensions that have the same plain field in
+  `partial` is refused. An attribute is not owned per a dimension that
+  only aliased fields draw on, such as `bus` of `branch` over
+  `{bus0: bus, bus1: bus}`. A store whose schema has a plain field in `partial` and its
+  multi-dimension outside it, such as `entity` in `partial` with `connection`
+  outside it, no longer reads; export it again.
 
 ### Fixed
 
