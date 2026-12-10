@@ -16,7 +16,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 ## Abstract
 
-A dimension in `partial` that a multi-dimension outside `partial` is over also sets the ownership of the attributes over that multi-dimension. With `period` in `partial`, a layer owns `p` over `snapshot` per period, so a layer that writes 2050 holds 2050's series alone and a read takes the other periods from the layers below. No schema key is added.
+A dimension in `partial` that is a plain field of a multi-dimension outside `partial` also sets the ownership of the attributes over that multi-dimension. With `period` in `partial`, a layer owns `p` over `snapshot` per period, so a layer that writes 2050 holds 2050's series alone and a read takes the other periods from the layers below. No schema key is added.
 
 ## Motivation
 
@@ -34,28 +34,28 @@ This DEP answers an [open question](../../about/open-questions.md).
 
 ## Specification
 
+A field of a multi-dimension is **plain** when it has the name of the dimension it draws on, as `period` in `snapshot` over `[period, timestep]`, and **aliased** otherwise, as `bus0` and `bus1` of `branch` over `{bus0: bus, bus1: bus}`, which add nothing to the index.
+
 An attribute is owned per each dimension `d` in `partial` for which one of these holds:
 
 - `d` is in the attribute's `dims`.
-- A multi-dimension `m` in the attribute's `dims` is over `d`, and `m` is not in `partial`.
+- `d` is a plain field of a multi-dimension `m` outside `partial` in the attribute's `dims`.
 
-The owner map's index for the attribute is those dimensions plus `attribute`. A map row's value at `d` is the row's `d` column in the first case and `m`'s field over `d` in the second.
+The owner map's index for the attribute is those dimensions plus `attribute`. A map row's value at `d` is the row's `d` column in the first case and `m`'s field `d` in the second.
 
-| Case                                                                          | Effect                                                                                              |
-| ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| A row leaves `m` NULL.                                                        | The field is NULL, so the row covers every label of `d` (the broadcast rule).                       |
-| `m` is in `partial`.                                                          | The attribute is owned per whole tuple of `m`, as today, and `m`'s fields add nothing.              |
-| Two multi-dimensions in the attribute's `dims` are over one `d` in `partial`. | The schema refuses it, because no one field decides which label of `d` a row covers.                |
-| A `WorkingRecord` edit touches one label of `d`.                              | The edit restates the dimensions outside the index only within the labels of `d` it touches.        |
-| A layer adds `d` to `partial` over a parent whose schema lacks it.            | The fold splits each parent map row that sets `m` by the labels of `d` that its layer wrote in `m`. |
+- A row that leaves `m` NULL leaves the field NULL, so the row covers every label of `d` (the broadcast rule).
+- Where `m` is in `partial`, the attribute is owned per whole tuple of `m`, as today, and `m`'s fields add nothing.
+- Where two multi-dimensions in the attribute's `dims` have the plain field `d`, datarecord refuses the schema, because no one field decides which label of `d` a row covers.
+- A `WorkingRecord` edit that touches one label of `d` restates the dimensions outside the index only within the labels of `d` it touches.
+- Where a layer adds `d` to `partial` over a parent whose schema lacks it, the fold splits each parent map row that sets `m` by the labels of `d` that its layer wrote in `m`.
 
 The format on disk does not change. A layer's `owner_map_rows.parquet` keeps one shape per attribute, and the shape now includes the dimensions the attribute is owned per through a field.
 
 ## Rationale
 
-A dimension in `partial` already means that a layer overrides one value per label along it. This DEP makes that hold for every attribute that has a label of the dimension, whether in its own column or in a struct.
+A dimension in `partial` already means that a layer overrides one value per label along it. This DEP makes that hold for every attribute that has a label of the dimension, whether in its own column or in a plain field.
 
-The rule applies to every multi-dimension, not to `snapshot` alone. A schema with `entity` in `partial` and `connection` over `(entity, bus)` outside it now owns `efficiency` over `connection` per entity. A layer that changes one connection then restates that entity's connections, where today it restates every entity's.
+The rule applies to every multi-dimension, not to `snapshot` alone. With `entity` in `partial` and `connection` over `(entity, bus)` outside it, `efficiency` over `connection` is now owned per entity. A layer that changes one connection then restates that entity's connections, where today it restates every entity's.
 
 What it costs:
 
@@ -69,7 +69,7 @@ What it costs:
 
   In the first benchmark, a read of 2050 alone took 0.04 to 0.05 s against 0.04 to 0.06 s on `main`, and peak memory was within the run-to-run spread of about 200 MB. The second benchmark ran before step 4 of the implementation.
 
-- It breaks a store whose schema has a field's dimension in `partial` and the multi-dimension outside it, such as `entity` in `partial` with `connection` outside it. The manifest check refuses a layer committed under the old rule, because its `owner_map_rows.parquet` shape lacks `entity`. A PyPSA store is not affected, because the PyPSA tool's schema has `connection` in `partial` and no field of `snapshot` in it. Every revision of the store above reads the same rows under the prototype as under `main`.
+- It breaks a store whose schema has a plain field in `partial` and its multi-dimension outside it, such as `entity` in `partial` with `connection` outside it. The manifest check refuses a layer committed under the old rule, because its `owner_map_rows.parquet` shape lacks `entity`. A PyPSA store is not affected, because the PyPSA tool's schema has `connection` in `partial` and no field of `snapshot` in it. Every revision of the store above reads the same rows under the prototype as under `main`.
 
 ## Usage
 
@@ -125,10 +125,10 @@ The dispatch layer's `p.parquet` holds the two 2050 rows. Today it also holds th
 
 ## Implementation notes
 
-1. `Schema` gains a helper that maps each dimension of the owner map's index to the column or field an attribute's rows hold it in. `owned_per` uses it, and the schema refuses two multi-dimensions over one `partial` dimension.
+1. `Schema` gains a helper that maps each dimension of the owner map's index to the column or plain field an attribute's rows hold it in. `owned_per` and the refusal above use it.
 2. `owner_map_rows` reads the field into the map row and adds it to the attribute's shape. The manifest check reads the same shape.
 3. The read plan adds the field to the attribute's rows before the join to the owner map.
-4. The read filters each layer's rows to the range of labels of the field that the layer owns, from the owner map. DuckDB pushes no join filter through a struct field into a parquet scan, so without it a read of 2050 scans the parent's 2050 rows too.
+4. The read filters each layer's rows to the range of labels of the field that the layer owns, from the owner map. The read's join to the owner map does not prune the parent's rows in the scan, so without the filter a read of 2050 scans the parent's 2050 rows too.
 5. `WorkingRecord` restates the dimensions outside the index within the labels of the field it touches.
 6. The fold over a wider schema splits a parent's map rows by the field, keyed under the parent's schema.
 7. The reference pages `layers.md`, `resolution.md`, `data-model.md`, `schema.md` and `format.md` change, and the open question is removed.
@@ -146,4 +146,3 @@ A prototype of steps 1 to 6 changes six source files by about 300 lines, and the
 ## Open issues
 
 - Step 4 writes each layer's range as literal values in the read's values slot, which [DEP 39](dep-0039-query-templates-avoid-rebinding-a-read.md) allows. A layer that owns 2030 and 2050 is still scanned for a read of 2040.
-- A hand-written layer that writes one snapshot of a period drops that period's other snapshots without an error. A layer written today that writes one snapshot drops all other snapshots in the same way.
