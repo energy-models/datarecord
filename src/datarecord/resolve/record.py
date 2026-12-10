@@ -261,9 +261,9 @@ def _spans(
     label lies outside the span joins none, and `_within_span` drops it in
     the scan of the layer's file. A layer holding a map row that stores a
     dimension NULL joins value rows leaving it NULL, so it has no span there.
-    Literals rather than a semi-join on the map: DuckDB pushes no dynamic
-    filter onto a struct field, but folds a literal span contradicting a
-    filter on the field into no scan at all.
+    Literals rather than a semi-join on the map: the read's join does not
+    prune a layer's rows in the scan, and DuckDB folds a literal span
+    contradicting a filter on the field into no scan at all.
 
     Notes
     -----

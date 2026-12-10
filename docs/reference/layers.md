@@ -129,7 +129,7 @@ A [`WorkingRecord`](editing.md) edit at one snapshot of 2050 stages 2050's other
 - datarecord refuses an attribute over two multi-dimensions that have the same plain field in `partial`, as no one field decides which label a row covers. List one of them in `partial`:
 
   ```text
-  the multi-dimensions ['snapshot', 'horizon'] each have a field over the `partial` dimension 'period', so a row over both has no one label of 'period' to be owned by; list one of them in `partial` (https://energy-models.github.io/datarecord/reference/layers/#partial)
+  the multi-dimensions ['snapshot', 'horizon'] each have the plain field 'period', a dimension in `partial`, so a row over both has no one label of 'period' to be owned by; list one of them in `partial` (https://energy-models.github.io/datarecord/reference/layers/#partial)
   ```
 
 !!! info "See also"
