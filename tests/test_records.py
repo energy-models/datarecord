@@ -456,6 +456,7 @@ def test_a_layer_setting_one_snapshot_restates_only_its_period(store):
         for t in TIMESTEPS
     }, "the set snapshot reads the new value, every other the base's"
     own = ParquetLayer(top.manifest, top.store).attribute("p")
+    assert own is not None, "the layer writes `p`"
     assert sorted(
         own.project("snapshot.period, snapshot.timestep, value").fetchall()
     ) == [(2040, 0, 2040.5), (2040, 1, 2040.0)], (

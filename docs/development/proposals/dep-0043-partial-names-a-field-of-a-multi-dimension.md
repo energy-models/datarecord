@@ -97,11 +97,19 @@ An expansion layer sets `p` at 2030 and 2050. A dispatch layer over it sets 2050
 
 ```python
 w = WorkingRecord(expansion.record)
-w.set("p", pd.DataFrame({
-    "entity": "gas",
-    "snapshot": [{"period": 2050, "timestep": 0}, {"period": 2050, "timestep": 1}],
-    "value": [35.0, 45.0],
-}))
+w.set(
+    "p",
+    pd.DataFrame(
+        {
+            "entity": "gas",
+            "snapshot": [
+                {"period": 2050, "timestep": 0},
+                {"period": 2050, "timestep": 1},
+            ],
+            "value": [35.0, 45.0],
+        }
+    ),
+)
 dispatch = store.commit(w)
 ```
 

@@ -404,23 +404,43 @@ def test_a_removed_tuple_outside_partial_stays_removed_past_a_materialised_node(
     assert _efficiencies(empty_child(removed).commit()) == {}
 
 
-def test_readding_a_tuple_outside_partial_revives_its_values(store):
-    """Owned per attribute, not per tuple: the root's value is the owner again.
+@pytest.mark.parametrize(
+    ("dim", "label", "typed", "revived"),
+    [
+        pytest.param(
+            "bus",
+            "dri",
+            {},
+            {"h2_north": 2.1, "iron_ore": 1.6, "dri": 1.0},
+            id="bus outside partial",
+        ),
+        pytest.param(
+            "entity", "steel_dri", {"ctype": PROCESS}, {}, id="entity in partial"
+        ),
+    ],
+)
+def test_a_readded_label_revives_its_values_only_outside_the_owner_index(
+    store, dim, label, typed, revived
+):
+    """Owned per entity through `connection.entity`: a removed bus revives, a removed entity does not.
 
     Notes
     -----
     - [deletion](https://energy-models.github.io/datarecord/reference/layers/#removing-labels)
+    - [a field of a multi-dimension](https://energy-models.github.io/datarecord/reference/layers/#a-field-of-a-multi-dimension)
     """
     root = _root(store, schema(partial={"scenario"})).commit()
     staged = WorkingRecord(root.record)
-    staged.remove("entity", ["steel_dri"])
+    staged.remove(dim, [label])
     removed = root.store.commit(staged)
     removed.materialise()
 
-    revived = WorkingRecord(removed.record)
-    revived.add("entity", ["steel_dri"], ctype=PROCESS)
-    revived.add("connection", _connection("steel_dri", "dri"))
-    assert _efficiencies(removed.store.commit(revived)) == {"dri": 1.0}
+    readded = WorkingRecord(removed.record)
+    readded.add(dim, [label], **typed)
+    readded.add("connection", _connection("steel_dri", "dri"))
+    assert _efficiencies(removed.store.commit(readded)) == revived, (
+        "the root's rows revive along a dimension outside the owner map's index only"
+    )
 
 
 # -- a multi-dim drawing twice on `entity` ----------------------------------
