@@ -140,7 +140,8 @@ def widened(record: RecordLike, program: Program) -> RecordLike:
     """`record`, its schema also declaring what `program` adds, ready for `Workspace.write`.
 
     A dimension `program` declares and the schema lacks is added, with its
-    members where it has them. A relation `<key>_<value>` between two
+    members where it has them; `breakpoint` is not, as a record holds a
+    curve's corners in a column of that name. A relation `<key>_<value>` between two
     dimensions that are no multi-dimensions is the property `key.value`. Each
     variable and constraint is a float attribute over its dims, for its
     solution and its dual, replacing an attribute of that name that holds no
@@ -165,7 +166,7 @@ def widened(record: RecordLike, program: Program) -> RecordLike:
         raise ValueError(msg)
     dimensions = dict(schema.dimensions)
     for name, dim in program.dimensions.items():
-        if name not in dimensions:
+        if name not in dimensions and name != BREAKPOINT:
             dimensions[name] = (
                 Dimension(over={m: m for m in dim.over})
                 if dim.over

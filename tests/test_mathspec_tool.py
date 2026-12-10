@@ -302,6 +302,14 @@ def test_widened_holds_what_a_program_adds(module_store, record, tmp_path):
     )
 
 
+def test_widened_leaves_breakpoint_to_the_record(record):
+    """A spec that reads a curve declares `breakpoint`, a column datarecord writes itself and a schema may not declare."""
+    curved = {**RESULTS, "dimensions": {**RESULTS["dimensions"], "breakpoint": {}}}
+    schema = widened(record, mathspec.to_spec(curved).program).schema
+    assert "breakpoint" not in schema.dimensions
+    assert "committable" in schema.dimensions
+
+
 def test_widened_refuses_to_replace_an_attribute_that_holds_rows(record):
     spec = {
         **RESULTS,
