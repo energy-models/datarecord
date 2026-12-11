@@ -41,6 +41,8 @@ pypsa = ">=1.4"
 boto3 = ">=1.35.69"
 [feature.test.tasks]
 test = "pytest -n auto"
+# The test files that build no PyPSA network, about a minute; `test` stays the gate.
+test-fast = "pytest -n auto --ignore=tests/test_mutable.py --ignore=tests/test_owner_map.py --ignore=tests/test_register.py --ignore=tests/test_roundtrip.py --ignore=tests/test_scaling.py --ignore=tests/test_scenario.py --ignore=tests/test_schema.py --ignore=tests/test_tools.py --ignore=tests/test_write.py"
 test-all = "pytest -n auto -m 'not benchmark'"
 bench = "pytest -m benchmark -p no:xdist -s"
 test-coverage = "pytest -n auto -m 'not benchmark' --cov=datarecord --cov-report=xml --cov-report=term-missing"

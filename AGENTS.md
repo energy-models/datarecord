@@ -184,7 +184,35 @@ def resolve_dims(schema: Schema, ancestry: list[UUID], con: DuckDBPyConnection) 
     """
 ```
 
+## Invariants a change breaks most often
+
+A change here can read right inside one function and break where two concepts
+meet. Check a change to a read or a write against these, and read the linked
+section before relying on one:
+
+- A NULL in a dimension's column means every label of the dimension, labels a
+  later layer adds included
+  ([the broadcast rule](docs/reference/data-model.md#the-broadcast-rule)).
+- `settle` sees only the labels its caller passes, never the axis they come
+  from, and keeps a dimension left out of `labels` as written
+  ([`settle`](docs/reference/record.md#settle)).
+- A selection's axes are subsets of its base's. A dropped label takes the
+  tuples and rows that name it, until nothing more goes, so a selection's axis
+  can be empty where its base's is not
+  ([what goes with a dropped label](docs/reference/selecting.md#what-goes-with-a-dropped-label)).
+- Along a dimension in `partial`, a layer overrides one value per label. Along
+  any other, it restates the whole extent of each map row it touches
+  ([`partial`](docs/reference/layers.md#partial)).
+- A child's schema may be wider than its parent's, and the parent's rows
+  broadcast along a dimension added to an attribute
+  ([a wider schema](docs/reference/resolution.md#a-wider-schema)).
+- Removing a label removes its values and every tuple that contains it
+  ([removing labels](docs/reference/layers.md#removing-labels)).
+
 ## Running the tests and other long runs
+
+`pixi run test-fast` runs the test files that build no PyPSA network in about a
+minute. Use it while iterating, and run the full suite before a commit.
 
 The suite takes ~4 minutes. Redirect it to a file and grep the file instead:
 
