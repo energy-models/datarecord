@@ -22,7 +22,7 @@ import pypsa
 import pytest
 from duckdb import DuckDBPyRelation
 
-from datarecord import Revision, Workspace
+from datarecord import Revision, Workspace, labels_of, settle
 from datarecord.schema.specs import Dimension, PropertySpec
 from datarecord.tools.base import Schema, UnsupportedRecordError
 from datarecord.tools.pypsa import (
@@ -743,6 +743,25 @@ class TestPyPSA:
     def test_verify_accepts_a_complete_record(self, single_revision):
         """A record written by `export_to_parquet` supplies everything PyPSA needs."""
         assert not PyPSA.verify(single_revision.record)
+
+    def test_a_network_without_scenarios_settles_over_its_axes(
+        self, single_revision, built
+    ):
+        """No `scenario` label is written, so `labels_of` leaves the axis out and `settle` keeps each row NULL there (#202).
+
+        Notes
+        -----
+        - [settling rows](https://energy-models.github.io/datarecord/reference/record/#settle)
+        """
+        record = single_revision.record
+        labels = labels_of(record)
+        assert "scenario" not in labels, "an axis with no label is left out"
+        rows = settle(record.attributes["p_nom"], labels, record.flags()["p_nom"])
+        p_nom = rows.df().set_index("entity")["value"]
+        generators = built.c.Generator.static.p_nom
+        pd.testing.assert_series_equal(
+            p_nom.reindex(generators.index), generators, check_names=False
+        )
 
     def test_the_tool_writes_no_type_axis(self, single_revision):
         """The schema lists every type, so the record reads them from it.

@@ -37,7 +37,7 @@ from datarecord.schema import (
     Schema,
 )
 from datarecord.select import Selection, select
-from datarecord.settle import settle
+from datarecord.settle import labels_of, settle
 from datarecord.store import (
     Claim,
     Manifest,
@@ -65,6 +65,7 @@ __all__ = [
     "Store",
     "WorkingRecord",
     "Workspace",
+    "labels_of",
     "select",
     "settle",
 ]

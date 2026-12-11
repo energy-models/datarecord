@@ -28,7 +28,7 @@ from datarecord.duck import ex_all, fn, join_on, null_pattern, null_safe
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from datarecord.protocols import Flags
+    from datarecord.protocols import Flags, RecordLike
 
 
 def settle(
@@ -105,6 +105,26 @@ def settle(
         )
     )
     return most_specific(rel, dims, crossed)
+
+
+def labels_of(record: RecordLike, *dims: str) -> dict[str, DuckDBPyRelation]:
+    """Each of `dims`, or of every dimension of `record`, with its axis, as `settle` takes `labels`.
+
+    A dimension whose axis holds no label is left out, so `settle` keeps a
+    row NULL there as the dimension's one coordinate.
+
+    Raises
+    ------
+    KeyError
+        If `record` holds no axis of one of `dims`.
+
+    Notes
+    -----
+    - [the broadcast rule](https://energy-models.github.io/datarecord/reference/data-model/#the-broadcast-rule)
+    - [settling rows](https://energy-models.github.io/datarecord/reference/record/#settle)
+    """
+    axes = record.dimensions
+    return {d: axes[d] for d in dims or axes if axes[d].limit(1).fetchall()}
 
 
 def most_specific(

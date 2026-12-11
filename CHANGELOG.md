@@ -11,6 +11,13 @@ All notable changes to datarecord are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- `labels_of(record, *dims)` gives `settle` the axes of a record, leaving out
+  one that holds no label, so a row NULL on it stays as its one coordinate. A
+  record of a PyPSA network without scenarios settles over its axes to its
+  rows, not to empty tables (#202).
+
 ### Fixed
 
 - The PyPSA tool takes a type's port names from `pypsa.components.port_table`

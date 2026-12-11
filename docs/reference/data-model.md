@@ -167,6 +167,7 @@ The settled rows below take the rows of `p_max_pu` above and give one row per co
 `gas` and `dc` take 1.0 at every snapshot.
 
 A NULL means every label of its dimension, labels that a later layer adds included.
+Where a dimension's axis holds no label, a NULL there is the one coordinate of the dimension, and the record does not vary along it.
 `set("p_max_pu", 0.9)` writes one row with `entity` NULL, which applies to every entity, loads included.
 A value for some categories is one row per label: `set("p_max_pu", 0.9, ctype="Generator")` writes a row for `wind` and one for `gas`.
 

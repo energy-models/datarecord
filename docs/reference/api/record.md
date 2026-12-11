@@ -21,3 +21,5 @@ SPDX-License-Identifier: CC-BY-4.0
 ::: datarecord.select.Selection
 
 ::: datarecord.settle.settle
+
+::: datarecord.settle.labels_of

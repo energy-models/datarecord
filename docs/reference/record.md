@@ -148,6 +148,10 @@ rows.order("entity, snapshot").fetchall()
 `snapshot` is not in `labels`, so `gas` keeps one constant row, and `wind` keeps its series beside a row at `snapshot` NULL.
 Passing `"snapshot": record.dimensions["snapshot"]` as well gives one row per generator and snapshot.
 
+`labels_of(record, *dims)` gives each of `dims`, or every dimension, with its axis.
+It leaves out a dimension whose axis holds no label, whose NULL is then the [one coordinate](data-model.md#the-broadcast-rule) of the dimension.
+`settle(rel, labels_of(record), flags)` thus settles over every axis, where passing an empty axis would expand each NULL there over no label and drop the row.
+
 `labels` maps each dimension to a relation of its labels, or of a multi-dimension's tuples, in a column of the dimension's name.
 `flags` sets how much work the query does, and flags that overstate the rows give the same result more slowly:
 

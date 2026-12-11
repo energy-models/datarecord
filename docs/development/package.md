@@ -20,7 +20,7 @@ datarecord/
 │   ├── specs.py       # Dimension, AttributeSpec, PropertySpec
 │   ├── schema.py      # Schema, flag_type, LAYER_COLUMN, LONG_TAIL, DERIVED, packed, unpacked, cast_declared, with_columns
 │   └── categories.py  # selecting a categorised dimension's labels, and their defaults
-├── settle.py          # settle, uncovered, unsettled: the broadcast rule over long rows
+├── settle.py          # settle, labels_of, uncovered, unsettled: the broadcast rule over long rows
 ├── select.py          # select, Selection
 ├── resolve/
 │   ├── __init__.py    # re-exports Record

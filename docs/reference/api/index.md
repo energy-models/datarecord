@@ -26,6 +26,7 @@ from datarecord import (
     Store,
     WorkingRecord,
     Workspace,
+    labels_of,
     select,
     settle,
 )
@@ -33,10 +34,10 @@ from datarecord import (
 
 The tools import from their own modules, such as `from datarecord.tools.pypsa import PyPSA`.
 
-| Page                        | Names                                                                                          |
-| --------------------------- | ---------------------------------------------------------------------------------------------- |
-| [Record](record.md)         | `Record`, `RecordLike`, `Relations`, `LazyRelations`, `Flags`, `select`, `Selection`, `settle` |
-| [Schema](schema.md)         | `Schema`, `Dimension`, `AttributeSpec`, `PropertySpec`                                         |
-| [Store](store.md)           | `Workspace`, `Store`, `Claim`, `Revision`, `Manifest`                                          |
-| [WorkingRecord](mutable.md) | `WorkingRecord`                                                                                |
-| [Tools](tools.md)           | `Tool`, `Requirements`, `Schema`, `Attr`, `UnsupportedRecordError`, `PyPSATool`, `PyPSA`       |
+| Page                        | Names                                                                                                       |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| [Record](record.md)         | `Record`, `RecordLike`, `Relations`, `LazyRelations`, `Flags`, `select`, `Selection`, `settle`, `labels_of` |
+| [Schema](schema.md)         | `Schema`, `Dimension`, `AttributeSpec`, `PropertySpec`                                                      |
+| [Store](store.md)           | `Workspace`, `Store`, `Claim`, `Revision`, `Manifest`                                                       |
+| [WorkingRecord](mutable.md) | `WorkingRecord`                                                                                             |
+| [Tools](tools.md)           | `Tool`, `Requirements`, `Schema`, `Attr`, `UnsupportedRecordError`, `PyPSATool`, `PyPSA`                    |

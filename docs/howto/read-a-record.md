@@ -85,7 +85,7 @@ print(settle(record.attributes["p_max_pu"], labels, flags["p_max_pu"]).df())
 5  wind1         2  p_max_pu         NaN    0.5
 ```
 
-`settle` expands `gas1`'s NULL `snapshot` over the three snapshots and drops rows of labels you did not pass. A dimension you leave out of `labels` stays as written. [The record reference](../reference/record.md) lists what each flag costs.
+`settle` expands `gas1`'s NULL `snapshot` over the three snapshots and drops rows of labels you did not pass. A dimension you leave out of `labels` stays as written. To settle over every axis, pass `labels_of(record)`: it leaves out an axis with no label, so a NULL there stays. [The record reference](../reference/record.md) lists what each flag costs.
 
 A coordinate that no row covers takes the attribute's default. `Schema.default_for` gives it per category:
 
