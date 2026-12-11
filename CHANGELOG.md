@@ -16,6 +16,8 @@ All notable changes to datarecord are documented here. The format follows
 - A revision whose layer declares an attribute its parent's schema lacks
   reads in a new workspace. The fold raised a `KeyError` for that attribute
   unless the workspace already held a fold of the parent (#209).
+- The PyPSA tool takes a type's port names from `pypsa.components.port_table`
+  where PyPSA has it, and no longer raises `AttributeError` on such a PyPSA.
 - `PyPSA.to_datarecord` refuses a time series whose column names no
   component of its own type, naming the type, the attribute and the columns.
   A column named like another type's component was written onto that
