@@ -63,7 +63,9 @@ The motivating read returns the row, NULL on `scenario`:
 ```python
 from datarecord import labels_of, settle
 
-settle(record.attributes["p_nom"], labels_of(record), record.flags()["p_nom"]).fetchall()
+settle(
+    record.attributes["p_nom"], labels_of(record), record.flags()["p_nom"]
+).fetchall()
 ```
 
 ```text
