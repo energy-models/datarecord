@@ -28,7 +28,7 @@ duckdb = ">=2.0.0,<=2.0.1"
 pydantic = ">=2.12"
 
 [pypi-dependencies]
-mathspec = ">=0.5.0a1"
+mathspec = ">=0.5.0a2,<0.6"
 
 [feature.test.dependencies]
 pytest = "*"

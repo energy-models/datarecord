@@ -188,7 +188,7 @@ The format fixes three more columns: `attribute VARCHAR`, `breakpoint DOUBLE` an
 
 A declared dimension, field, attribute or property name becomes a column, and datarecord refuses a name that cannot be one:
 
-- a name that is not ASCII letters, digits and `_`, starting with a letter, which is mathspec's rule for a name
+- a name that mathspec's `is_name` refuses, so that an expression can write it: a name that is not ASCII letters, digits and `_`, starting with a letter, or that is a reserved word or an operator of mathspec, such as `and`, `inf` or `sum`
 - a column datarecord writes, compared ignoring case: `attribute`, `breakpoint`, `breakpoints`, `broadcast`, `layer_uuid`, `order_key`, `value` and `varies`
 - a name that starts with `_`
 - two names that differ only in case, which DuckDB reads as one column
