@@ -11,14 +11,17 @@ Notes
 
 from dataclasses import dataclass
 
+import pandas as pd
 import pytest
 from duckdb import DuckDBPyConnection, DuckDBPyRelation
 
 from datarecord.mutable import WorkingRecord
 from datarecord.protocols import Flags, RecordLike, Relations
+from datarecord.resolve.sources import ParquetLayer
 from datarecord.schema.schema import Schema
-from datarecord.schema.specs import AttributeSpec
+from datarecord.schema.specs import AttributeSpec, Dimension
 from tests.fixtures import (
+    broadcast,
     empty_child,
     empty_root,
     schema,
@@ -350,3 +353,130 @@ def test_two_stores_on_one_workspace_read_their_own_schema(workspace, tmp_path):
             "each location's layers land under it"
         )
         assert (location / "layers" / str(revision.id) / "manifest.json").is_file()
+
+
+PERIODS = (2030, 2040, 2050)
+TIMESTEPS = (0, 1)
+OWNED_PER_PERIOD = frozenset({"entity", "period"})
+
+
+def _periodic_schema(partial: frozenset[str]) -> Schema:
+    """`p` over `snapshot` (period, timestep)."""
+    return Schema(
+        dimensions={
+            "entity": Dimension(dtype="str"),
+            "period": Dimension(dtype="int"),
+            "timestep": Dimension(dtype="int"),
+            "snapshot": Dimension(over={"period": "period", "timestep": "timestep"}),
+        },
+        attributes={"p": AttributeSpec(dtype="float", dims={"entity", "snapshot"})},
+        partial=partial,
+    )
+
+
+def _periodic(store, partial: frozenset[str] = OWNED_PER_PERIOD):
+    """A root under `_periodic_schema(partial)` with `g` and every snapshot, and no `p`."""
+    revision = empty_root(store, _periodic_schema(partial)).commit()
+    with revision.record as base, WorkingRecord(base) as staged:
+        staged.add("entity", ["g"])
+        staged.add("period", list(PERIODS))
+        staged.add("timestep", list(TIMESTEPS))
+        staged.add(
+            "snapshot",
+            [{"period": p, "timestep": t} for p in PERIODS for t in TIMESTEPS],
+        )
+        return store.commit(staged)
+
+
+def _set_p(revision, value, periods, timesteps=TIMESTEPS):
+    """Commit `g`'s `p` at `value + period` per snapshot, or at `value` broadcast along `snapshot` where `periods` is None."""
+    rows = [
+        {"entity": "g", "snapshot": {"period": p, "timestep": t}, "value": value + p}
+        for p in periods or ()
+        for t in timesteps
+    ]
+    with revision.record as base, WorkingRecord(base) as staged:
+        if periods is None:
+            staged.set("p", value, entity="g")
+        else:
+            staged.set("p", pd.DataFrame(rows))
+        return revision.store.commit(staged)
+
+
+def _resolved(revision):
+    """`p` per `(period, timestep)`, a row broadcast along `snapshot` reaching each."""
+    with revision.record as record:
+        return {at: v for (at,), v in broadcast(record, "p", "snapshot").items()}
+
+
+def _expected(edits):
+    owner = {
+        p: (v if periods is None else v + p)
+        for v, periods in edits
+        for p in (PERIODS if periods is None else periods)
+    }
+    return {(p, t): owner[p] for p in PERIODS for t in TIMESTEPS}
+
+
+@pytest.mark.parametrize(
+    "edits",
+    [
+        [(0.0, PERIODS), (0.5, (2040,))],
+        [(0.0, PERIODS), (0.5, (2050,))],
+        [(0.0, (2030,)), (0.5, (2040,)), (0.25, PERIODS)],
+        [(0.0, PERIODS), (0.5, (2030, 2050))],
+        [(0.0, PERIODS), (7.0, None)],
+        [(7.0, None), (0.5, (2040,))],
+    ],
+    ids=[
+        "a period between two a layer keeps",
+        "the last period",
+        "every period",
+        "the first and last period, not the middle one",
+        "a row broadcast along snapshot over every period",
+        "a period over a row broadcast along snapshot",
+    ],
+)
+def test_a_layer_owning_periods_through_a_field_reads_only_those(store, edits):
+    revision = _periodic(store)
+    for value, periods in edits:
+        revision = _set_p(revision, value, periods)
+    assert _resolved(revision) == _expected(edits), (
+        "every period reads the deepest layer that set it, once"
+    )
+
+
+def test_a_layer_setting_one_snapshot_restates_only_its_period(store):
+    """A set at `(2040, 0)` carries the base's `(2040, 1)` into the layer and leaves 2030 and 2050 to the base."""
+    base = _set_p(_periodic(store), 0.0, PERIODS)
+    top = _set_p(base, 0.5, (2040,), timesteps=(0,))
+    assert _resolved(top) == {
+        (p, t): 2040.5 if (p, t) == (2040, 0) else float(p)
+        for p in PERIODS
+        for t in TIMESTEPS
+    }, "the set snapshot reads the new value, every other the base's"
+    own = ParquetLayer(top.manifest, top.store).attribute("p")
+    assert own is not None, "the layer writes `p`"
+    assert sorted(
+        own.project("snapshot.period, snapshot.timestep, value").fetchall()
+    ) == [(2040, 0, 2040.5), (2040, 1, 2040.0)], (
+        "the layer restates its period's other snapshot, not other periods"
+    )
+
+
+def test_period_joining_partial_reads_each_period_from_its_owner(store):
+    """`period` joins `partial` above a layer that set `p` per snapshot owned per `entity` alone.
+
+    Notes
+    -----
+    - [extending the map to a wider schema](https://energy-models.github.io/datarecord/reference/resolution/#a-wider-schema)
+    """
+    narrow = _set_p(_periodic(store, frozenset({"entity"})), 0.0, PERIODS)
+    wide = empty_child(narrow, _periodic_schema(OWNED_PER_PERIOD)).commit()
+    assert _resolved(wide) == _expected([(0.0, PERIODS)]), (
+        "the widened child reads every row the narrow layer wrote"
+    )
+    top = _set_p(wide, 0.5, (2040,))
+    assert _resolved(top) == _expected([(0.0, PERIODS), (0.5, (2040,))]), (
+        "2040 reads the new layer, 2030 and 2050 the narrow one"
+    )

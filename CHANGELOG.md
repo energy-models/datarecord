@@ -11,6 +11,21 @@ All notable changes to datarecord are documented here. The format follows
 
 ## Unreleased
 
+### Changed
+
+- Breaking: a dimension in `partial` sets the ownership of an attribute over a
+  multi-dimension outside `partial` with a field over it. With `snapshot` over
+  `period` and `timestep` and `partial = {"entity", "period"}`, a layer owns
+  `p` over `snapshot` per entity and period, so a layer that re-solves 2050
+  writes 2050's series alone, and a `WorkingRecord` edit at one snapshot
+  stages that period's other snapshots and no other period. A schema with an
+  attribute over two multi-dimensions that each have a field over one
+  dimension in `partial` is refused. A multi-dimension with two fields over
+  the dimension, such as a branch over `bus0` and `bus1`, leaves its
+  attributes unowned per that dimension. A store whose schema has a field's
+  dimension in `partial` and the multi-dimension outside it, such as `entity`
+  in `partial` with `connection` outside it, no longer reads; export it again.
+
 ### Fixed
 
 - A revision whose layer declares an attribute its parent's schema lacks

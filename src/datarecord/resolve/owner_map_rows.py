@@ -47,7 +47,7 @@ Notes
 
 
 def shape_of(schema: Schema, attribute: str) -> Shape:
-    """The dimensions `attribute` is over under `schema`.
+    """The dimensions `attribute` is over under `schema`, and those it is owned per through a multi-dimension's field.
 
     The unit of the fold: attributes of one shape fold together, their flags
     constant per dimension.
@@ -61,7 +61,7 @@ def shape_of(schema: Schema, attribute: str) -> Shape:
     -----
     - [Flags](https://energy-models.github.io/datarecord/reference/record/#flags)
     """
-    return frozenset(schema.dimensions_of(attribute))
+    return frozenset(schema.dimensions_of(attribute)) | schema.owned_per(attribute)
 
 
 def shapes(schema: Schema, attributes: Iterable[str]) -> dict[Shape, list[str]]:
@@ -92,16 +92,28 @@ def owner_map_rows(
     )
 
 
-def _tagged(schema: Schema, rel: DuckDBPyRelation, layer: UUID) -> DuckDBPyRelation:
-    """Layer `layer`'s attribute rows `rel`, padded to `schema`'s dimensions and cast, as `_flags` reads them."""
+def _tagged(
+    schema: Schema, rel: DuckDBPyRelation, layer: UUID, *kept: Expression
+) -> DuckDBPyRelation:
+    """Layer `layer`'s attribute rows `rel`, padded to `schema`'s dimensions and cast, as `_flags` reads them, `kept` beside.
+
+    A `partial` dimension `rel` reaches through a multi-dimension's field takes
+    that field's label (`Schema.index_column`).
+    """
+    drawn = {
+        d: schema.index_label(d, rel.columns)
+        for d in schema.partial_dimensions
+        if d not in rel.columns
+    }
     rel = cast_declared(
         schema, with_columns(schema, rel, "breakpoint", *schema.dimensions)
     )
     return rel.project(
-        *(col(d) for d in schema.dimensions),
+        *(drawn[d].alias(d) if d in drawn else col(d) for d in schema.dimensions),
         col("attribute"),
         _layer(layer),
         col("breakpoint"),
+        *kept,
     )
 
 

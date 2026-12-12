@@ -25,6 +25,7 @@ from pydantic import ConfigDict, Field, InstanceOf, TypeAdapter, model_validator
 from pydantic.dataclasses import dataclass
 
 from datarecord.duck import pattern
+from datarecord.resolve.owner_map_rows import shape_of
 from datarecord.schema.meta import Meta, MetaValue
 from datarecord.schema.schema import Schema, schema_digest
 
@@ -100,9 +101,7 @@ class Manifest:
             msg = f"layer {self.id} lists owner_map_rows {list(masks)} not ascending"
             raise ValueError(msg)
         dims = self.schema.dimensions
-        held = {
-            pattern(dims, self.schema.dimensions_of(a)) for a in self.files.attributes
-        }
+        held = {pattern(dims, shape_of(self.schema, a)) for a in self.files.attributes}
         if strays := sorted(set(masks) - held):
             msg = (
                 f"layer {self.id} lists owner_map_rows {strays}, the shape of no "
