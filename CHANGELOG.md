@@ -11,6 +11,12 @@ All notable changes to datarecord are documented here. The format follows
 
 ## Unreleased
 
+### Changed
+
+- Breaking: a schema refuses a name that mathspec reserves, such as `sum`,
+  `count`, `inf` or `and`, because an expression cannot write it. datarecord
+  needs mathspec 0.5.0a2, and imports with it again.
+
 ### Fixed
 
 - A revision whose layer declares an attribute its parent's schema lacks

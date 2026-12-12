@@ -938,6 +938,10 @@ WRITTEN = {
     "Value": "a column datarecord writes",
     "_row": "starts with `_`",
     "a.b": "is not a name",
+    "sum": "no reserved word or operator",
+    "count": "no reserved word or operator",
+    "inf": "no reserved word or operator",
+    "AND": "no reserved word or operator",
 }
 
 
@@ -950,11 +954,15 @@ WRITTEN = {
         ("Value", "dim"),
         ("_row", "dim"),
         ("a.b", "dim"),
+        ("sum", "dim"),
+        ("count", "attribute"),
+        ("inf", "field"),
+        ("AND", "dim"),
     ],
 )
 def test_a_name_that_cannot_be_its_own_column_is_refused(name, position):
     """Every column the format or the fold writes beside a schema's own, and
-    anything mathspec's `NAME` refuses, case folded as DuckDB folds it. `value`
+    anything mathspec's `is_name` refuses, case folded as DuckDB folds it. `value`
     as a dim gave the long file two columns of one name."""
     with pytest.raises(ValidationError) as refused:
         _declaring(position, name)
