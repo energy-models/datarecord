@@ -79,7 +79,7 @@ print(PyPSA.verify(w).describe())
 ```
 
 ```text
-missing attributes [('Generator', 'bus'), ('Line', 'bus0')]
+attributes [('Generator', 'bus'), ('Line', 'bus0')]
 ```
 
 `wind1` and `line` lost their connections at `north`, so each lacks a port's bus: `bus` of `wind1` and `bus0` of `line`. `PyPSA.build` raises `UnsupportedRecordError` with the same list for such a record.

@@ -16,7 +16,7 @@ Notes
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from duckdb import DuckDBPyConnection, DuckDBPyRelation
@@ -103,11 +103,11 @@ class Requirements:
         """A one-line summary, for an error message or a log line."""
         parts = []
         if self.dimensions:
-            parts.append(f"missing dimensions {sorted(self.dimensions)}")
+            parts.append(f"dimensions {sorted(self.dimensions)}")
         if self.categories:
             parts.append(f"categories {sorted(self.categories)}")
         if self.attributes:
-            parts.append(f"missing attributes {sorted(self.attributes)}")
+            parts.append(f"attributes {sorted(self.attributes)}")
         if self.unsupported_partial:
             parts.append(f"unsupported partial {sorted(self.unsupported_partial)}")
         if self.unsupported_dimensions:
@@ -248,8 +248,15 @@ class UnsupportedRecordError(ValueError):
     """A record does not define everything the tool needs (`Tool.verify`)."""
 
     def __init__(self, tool: str, missing: Requirements) -> None:
+        lacking = Requirements(
+            dimensions=missing.dimensions, attributes=missing.attributes
+        )
+        rest = replace(missing, dimensions=frozenset(), attributes=frozenset())
+        found = [f"missing {lacking.describe()}"] if lacking else []
+        if rest:
+            found.append(rest.describe())
         super().__init__(
-            f"the {tool} tool cannot build from this record: {missing.describe()}"
+            f"the {tool} tool cannot build from this record: {'; '.join(found)}"
         )
         self.missing = missing
 
