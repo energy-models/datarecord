@@ -22,8 +22,8 @@ import math
 import operator
 import re
 import warnings
-from collections.abc import Callable, Container, Iterable, Mapping, Sequence
-from contextlib import ExitStack
+from collections.abc import Callable, Container, Iterable, Iterator, Mapping, Sequence
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from functools import cache, cached_property, reduce
 from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple
@@ -76,8 +76,8 @@ if TYPE_CHECKING:
 SNAPSHOT, PERIOD, SCENARIO = "snapshot", "period", "scenario"
 #: The values in one batch of a melted series, about a parquet row group.
 _MELT_BATCH = 122_880
-#: PyPSA's name for a multi-period snapshot's inner level: the dimension of those
-#: timesteps, a field of the multi-dimension `snapshot` beside `period`.
+#: The field of the multi-dimension `snapshot` every network has, beside `period`
+#: in a multi-period one: PyPSA's name for a multi-period snapshot's inner level.
 TIMESTEP = "timestep"
 #: A scenario's weight, not PyPSA's `weight`: that name is a Generator attribute,
 #: and a name holds one spec record-wide.
@@ -257,9 +257,9 @@ class NetworkShape:
 
     @property
     def snapshot_levels(self) -> pd.DataFrame:
-        """`snapshots` as PyPSA's index levels: `(period, timestep)` where a snapshot has a period, else the one column as `snapshot`.
+        """`snapshots` as PyPSA's index levels: `(period, timestep)` where a snapshot has a period, else its one field as PyPSA's `snapshot`.
 
-        So a multi-period record selected at one period is indexed by its timesteps.
+        So a single-period record and a multi-period one selected at one period build alike.
         """
         if PERIOD in self.snapshots:
             return self.snapshots[[PERIOD, TIMESTEP]]
@@ -577,29 +577,28 @@ def _one_labelled(record: RecordLike) -> dict[str, DuckDBPyRelation]:
 
 @dataclass(frozen=True)
 class Index:
-    """A pandas Index paired with a DuckDB relation carrying `_pos`, its row position, to restore its order."""
+    """A pandas Index and a temporary DuckDB table of its entries with `_pos`, their row position, valid inside the `with` block of `Index.of`."""
 
     index: pd.Index
     rel: DuckDBPyRelation
 
     @classmethod
+    @contextmanager
     def of(
         cls,
         index: pd.Index,
         con: DuckDBPyConnection,
         keys: pd.DataFrame | None = None,
-    ) -> Index:
-        """`index` keyed by its own levels, or by `keys`, one row per entry in its order."""
-        df = index.to_frame(index=False) if keys is None else keys
-        return cls(index, con.from_df(df).project(star(), _POS))
+    ) -> Iterator[Index]:
+        """`index` keyed by its own levels, or by `keys`, one row per entry in its order, as a temporary table for the `with` block.
 
-    def left_join(self, other: DuckDBPyRelation, on: Sequence[str]) -> DuckDBPyRelation:
-        """LEFT JOIN `other` onto this index, restored to `index`'s row order."""
-        return self.rel.join(
-            other,
-            ex_all(col(self.rel.alias, f) == col(other.alias, f) for f in on),
-            how="left",
-        ).order(col(self.rel.alias, "_pos"))
+        Notes
+        -----
+        - [why DuckDB must be able to estimate each relation](https://energy-models.github.io/datarecord/about/storage/#why-duckdb-must-be-able-to-estimate-each-relation)
+        """
+        df = index.to_frame(index=False) if keys is None else keys
+        with scratch_table(con, con.from_df(df).project(star(), _POS)) as rel:
+            yield cls(index, rel)
 
 
 def _assign_static(
@@ -716,26 +715,38 @@ def _series_frame(
     component into `dynamic`. A row is placed by the positions of its
     snapshot and entity, so a name never becomes an SQL identifier. A
     multi-dimension snapshot is matched by its fields (`NetworkShape.snapshots`).
+
+    The frame is allocated first and the rows are scattered into it batch by
+    batch, so a build holds about the frame and one batch, not every row's
+    positions beside it.
     """
     group_by = list(shape.snapshots.columns)
     keys = shape.index_names
-    columns = Index.of(static_index.set_names(keys), con).rel.set_alias("k")
     rows = unpacked(shape.schema, SNAPSHOT, rows).set_alias("r")
-    placed = (
-        rows.join(columns, ex_all(col("r", k) == col("k", k) for k in keys))
-        .join(
-            snapshots.rel.set_alias("s"),
-            ex_all(col("r", g) == col("s", g) for g in group_by),
+    on_keys = ex_all(col("r", k) == col("k", k) for k in keys)
+    with Index.of(static_index.set_names(keys), con) as labelled:
+        columns = labelled.rel.set_alias("k")
+        stamps = snapshots.rel.set_alias("s")
+        held = rows.project(*(col(k) for k in keys)).distinct().set_alias("r")
+        present = np.sort(held.join(columns, on_keys).fetchnumpy()["_pos"])
+        slot = np.zeros(len(static_index) + 1, dtype=np.int64)
+        slot[present] = np.arange(len(present))
+        wide = np.full((len(snapshots.index), len(present)), np.nan)
+        placed = (
+            rows.join(columns, on_keys)
+            .join(stamps, ex_all(col("r", g) == col("s", g) for g in group_by))
+            .project(
+                col("s", "_pos"), col("k", "_pos").alias("_col"), col("r", "value")
+            )
         )
-        .project(col("s", "_pos"), col("k", "_pos").alias("_col"), col("r", "value"))
-        .fetchnumpy()
+        for batch in placed.to_arrow_reader():
+            pos, column, value = (
+                a.to_numpy(zero_copy_only=False) for a in batch.columns
+            )
+            wide[pos - 1, slot[column]] = value
+    return pd.DataFrame(
+        wide, index=snapshots.index, columns=static_index[present - 1], copy=False
     )
-    taken = np.zeros(len(static_index) + 1, dtype=bool)
-    taken[placed["_col"]] = True
-    present = np.flatnonzero(taken)
-    wide = np.full((len(snapshots.index), len(present)), np.nan)
-    wide[placed["_pos"] - 1, np.cumsum(taken)[placed["_col"]] - 1] = placed["value"]
-    return pd.DataFrame(wide, index=snapshots.index, columns=static_index[present - 1])
 
 
 # -- build -------------------------------------------------------------------
@@ -774,6 +785,33 @@ def _as_entities(c) -> bool:
 def _names(index: pd.Index) -> pd.Index:
     """The `name` level of a static index, `(scenario, name)` on a stochastic network."""
     return index.get_level_values("name") if isinstance(index, pd.MultiIndex) else index
+
+
+def _melt_batch(
+    labels: dict[str, pd.Index],
+    steps: int,
+    column: pa.Array,
+    positions: pa.Array,
+    values: pa.Array,
+) -> pa.RecordBatch:
+    """The long rows of the series of `labels`, whose values start at the beginning of `values`.
+
+    `column` and `positions` are a full batch's label index and 1-based
+    position, shared by every batch and sliced for the last, so a batch adds
+    only its labels to what the frame already holds.
+    """
+    rows = len(labels[ENTITY]) * steps
+    index = column.slice(0, rows)
+    return pa.RecordBatch.from_pydict(
+        {
+            **{
+                k: pa.DictionaryArray.from_arrays(index, pa.array(v))
+                for k, v in labels.items()
+            },
+            "_pos": positions.slice(0, rows),
+            "value": values.slice(0, rows),
+        }
+    )
 
 
 def _series_labels(columns: pd.Index) -> dict[str, pd.Index]:
@@ -1309,21 +1347,21 @@ def _add_component_type(
     con: DuckDBPyConnection,
 ) -> None:
     """Assign one type's static frame, then its series."""
-    scenarios = Index.of(n.scenarios, con)
-    static_df = _assign_static(static, attributes, shape, scenarios, con)
+    with Index.of(n.scenarios, con) as scenarios:
+        static_df = _assign_static(static, attributes, shape, scenarios, con)
     n._import_components_from_df(static_df, ctype)
 
-    snapshots = Index.of(n.snapshots, con, shape.snapshots)
     c = n.c[ctype]
-    for attr, (long, flags) in attributes.items():
-        if SNAPSHOT not in flags.varies:
-            continue
-        ts_rows = long.filter(col(SNAPSHOT).isnotnull() & col("value").isnotnull())
-        wide = _series_frame(ts_rows, shape, snapshots, c.static.index, con)
-        if wide.columns.empty:
-            n._import_series_from_df(wide, ctype, attr)
-        else:
-            c.dynamic[attr] = _as_series(c, attr, wide)
+    with Index.of(n.snapshots, con, shape.snapshots) as snapshots:
+        for attr, (long, flags) in attributes.items():
+            if SNAPSHOT not in flags.varies:
+                continue
+            ts_rows = long.filter(col(SNAPSHOT).isnotnull() & col("value").isnotnull())
+            wide = _series_frame(ts_rows, shape, snapshots, c.static.index, con)
+            if wide.columns.empty:
+                n._import_series_from_df(wide, ctype, attr)
+            else:
+                c.dynamic[attr] = _as_series(c, attr, wide)
 
 
 def _as_series(c: pypsa.Components, attr: str, wide: pd.DataFrame) -> pd.DataFrame:
@@ -2191,9 +2229,10 @@ class PyPSATool(Tool):
             static = _collapse_connections(static, connections, ctype, con)
             attributes = {}
             carried = _taken(schema, ctype, over_entity)
-            for attr, flags in flagged.items():
-                if attr not in carried:
+            for attr in carried:
+                if attr not in flagged:
                     continue
+                flags = flagged[attr]
                 long = unpacked(
                     schema,
                     CONNECTION,
@@ -2244,10 +2283,10 @@ class PyPSATool(Tool):
                     ),
                     dim,
                 ),
-                flags,
+                flagged[attr],
             )
-            for attr, flags in flagged.items()
-            if attr in schema.attributes and dim in schema.attributes[attr].dims
+            for attr, spec in schema.attributes.items()
+            if attr in flagged and dim in spec.dims
         }
         _add_component_type(n, ctype, static, attributes, shape, con)
 
@@ -2588,12 +2627,15 @@ def _registry() -> _Registry:
     schema = RecordSchema(
         dimensions={
             SNAPSHOT: Dimension(
-                dtype="datetime",
+                over=[TIMESTEP],
                 description="A point in the operational time series.",
             ),
             TIMESTEP: Dimension(
                 dtype="datetime",
-                description="A timestep of a multi-period network, within a period.",
+                description=(
+                    "A point in the operational time series, within its period "
+                    "where the network has investment periods."
+                ),
             ),
             PERIOD: Dimension(
                 dtype="int",
@@ -2762,7 +2804,7 @@ class _NetworkSource:
 
     @cached_property
     def schema(self) -> RecordSchema:
-        """The registry's schema, widened by this network's shapes, custom columns, multi-period `snapshot` and `meta`, then by `base`'s properties.
+        """The registry's schema, widened by this network's shapes, custom columns, `snapshot` over `period` where the network has investment periods, and `meta`, then by `base`'s properties.
 
         A custom text property named like a dimension refers to it.
 
@@ -2777,9 +2819,8 @@ class _NetworkSource:
         dimensions = dict(base.dimensions)
         properties = dict(base.properties)
         if PERIOD in self._snapshots:
-            dimensions[SNAPSHOT] = Dimension(
-                over=[PERIOD, TIMESTEP],
-                description="A timestep of a multi-period network in its period.",
+            dimensions[SNAPSHOT] = dimensions[SNAPSHOT].model_copy(
+                update={"over": {PERIOD: PERIOD, TIMESTEP: TIMESTEP}}
             )
         for dim, frame in self._shapes.items():
             if dim not in dimensions:
@@ -2820,8 +2861,11 @@ class _NetworkSource:
 
     @cached_property
     def _snapshots(self) -> pd.DataFrame:
-        """`n.snapshots` in PyPSA's order, a column per level: `snapshot`, or a multi-period network's `period` and `timestep`."""
-        return self.n.snapshots.to_frame(index=False)
+        """`n.snapshots` in PyPSA's order, a column per level: `timestep`, or a multi-period network's `period` and `timestep`."""
+        snapshots = self.n.snapshots
+        if isinstance(snapshots, pd.MultiIndex):
+            return snapshots.to_frame(index=False)
+        return pd.DataFrame({TIMESTEP: snapshots})
 
     @cached_property
     def _snapshot_rel(self) -> DuckDBPyRelation:
@@ -2847,8 +2891,6 @@ class _NetworkSource:
     @cached_property
     def _snapshot_column(self) -> Expression:
         """The one `snapshot` column the schema declares, over the columns of `_snapshots`."""
-        if SNAPSHOT not in self.schema.multi_dimensions:
-            return col(SNAPSHOT)
         return packed(self.schema, SNAPSHOT, self._snapshots.columns, {}).alias(
             SNAPSHOT
         )
@@ -2868,11 +2910,7 @@ class _NetworkSource:
         label the axis has.
         """
         snapshots = self._snapshots
-        timesteps = (
-            snapshots[[TIMESTEP]].drop_duplicates(ignore_index=True)
-            if TIMESTEP in snapshots
-            else pd.DataFrame(columns=[TIMESTEP])
-        )
+        timesteps = snapshots[[TIMESTEP]].drop_duplicates(ignore_index=True)
         buses = self._labels("Bus")
         listed = self._labels("Carrier")
         named = [
@@ -3044,17 +3082,19 @@ class _NetworkSource:
 
         A column repeating `held`'s series is left out (`_differing`).
 
-        Each column becomes one arrow row holding its series as a list, a
-        view of the frame where its layout allows, which DuckDB unnests entity
-        by entity: a parquet row group then holds a handful of entity names,
-        which its dictionary encodes, where snapshot-major rows put every name
-        in each row group and leave them unencoded. The rows are batched by
-        about a row group's values, so DuckDB converts and unnests the batches
-        in parallel, each a slice of the frame.
+        The frame becomes one long arrow table, entity by entity, its values
+        a view of the frame where its layout allows. Each batch holds whole
+        entities, about a row group of values, so DuckDB converts the batches
+        in parallel and a parquet row group holds a handful of entity names
+        in runs.
 
-        A value's position in its list indexes `_snapshot_labels`, so a label
-        never becomes an SQL identifier or literal and is typed as declared.
-        A NaN cell is a NULL row.
+        A value's 1-based position in its series indexes `_snapshot_labels`,
+        so a label never becomes an SQL identifier or literal and is typed as
+        declared. A NaN cell is a NULL row.
+
+        Notes
+        -----
+        - [why DuckDB must be able to estimate each relation](https://energy-models.github.io/datarecord/about/storage/#why-duckdb-must-be-able-to-estimate-each-relation)
         """
         wide = c.dynamic[attr]
         if held is not None and not wide.empty:
@@ -3063,22 +3103,23 @@ class _NetworkSource:
         if wide.empty:
             return None
         labels = _series_labels(wide.columns)
-        steps = len(wide.index)
+        steps, width = wide.shape
+        per = max(1, _MELT_BATCH // steps)
+        column = pa.array(np.repeat(np.arange(per, dtype=np.int32), steps))
+        positions = pa.array(np.tile(np.arange(1, steps + 1, dtype=np.int32), per))
         # PyPSA's float64 frame is one F-contiguous block: a zero-copy view, not a round trip
         values = pa.array(wide.to_numpy().T.reshape(-1), from_pandas=True)
-        offsets = pa.array(np.arange(0, len(values) + 1, steps))
-        table = pa.table(
-            {
-                **{k: pa.array(v) for k, v in labels.items()},
-                "values": pa.LargeListArray.from_arrays(offsets, values),
-            }
-        )
-        batches = table.to_batches(max_chunksize=max(1, _MELT_BATCH // steps))
-        melted = self.con.from_arrow(pa.Table.from_batches(batches)).project(
-            *map(col, labels),
-            fn.unnest(col("values")).alias("value"),
-            fn.generate_subscripts(col("values"), lit(1)).alias("_pos"),
-        )
+        batches = [
+            _melt_batch(
+                {k: v[start : start + per] for k, v in labels.items()},
+                steps,
+                column,
+                positions,
+                values.slice(start * steps),
+            )
+            for start in range(0, width, per)
+        ]
+        melted = self.con.from_arrow(pa.Table.from_batches(batches))
         scenario = col(SCENARIO) if SCENARIO in labels else lit(None)
         return melted.cross(self._snapshot_labels).project(
             col(ENTITY).cast(sqltypes.VARCHAR).alias(ENTITY),
@@ -3592,9 +3633,11 @@ class _ResultsSource(_NetworkSource):
         if levels and not _multiperiod(self.base):
             msg = "A multi-period network is written over a single-period `base`"
             raise ValueError(msg)
-        if levels or not _multiperiod(self.base):
+        if levels:
             return snapshots.to_frame(index=False)
-        return pd.DataFrame({PERIOD: self._periods[0], TIMESTEP: snapshots})
+        if _multiperiod(self.base):
+            return pd.DataFrame({PERIOD: self._periods[0], TIMESTEP: snapshots})
+        return pd.DataFrame({TIMESTEP: snapshots})
 
     def check(self) -> None:
         """Refuse a network holding a snapshot, bus, global constraint or entity `base` lacks, or first-stage results of fewer scenarios than the record, at the call rather than the write.

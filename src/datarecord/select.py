@@ -15,6 +15,8 @@ import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from functools import reduce
+from operator import and_
 from typing import Any
 
 from duckdb import (
@@ -231,7 +233,8 @@ class Selection:
             )
         for c in rel.columns:
             if c in self._kept:
-                rel = _within(rel, c, self._kept[c])
+                fields = tuple(self.base.schema.over(c))
+                rel = _within(rel, c, self._kept[c], fields)
         return self._reduced(rel)
 
 
@@ -772,20 +775,39 @@ def _tuple(
 
 
 def _within(
-    rel: DuckDBPyRelation, column: str, kept: DuckDBPyRelation
+    rel: DuckDBPyRelation,
+    column: str,
+    kept: DuckDBPyRelation,
+    fields: tuple[str, ...],
 ) -> DuckDBPyRelation:
     """The rows of `rel` NULL on `column` or holding one of `kept` there.
 
     One left join against `kept` marked, rather than a NULL test beside a
     semi join, which DuckDB plans as a nested loop.
+
+    Over a multi-dimension, the join and the NULL test read its `fields`
+    rather than the struct. DuckDB proves a field, unlike a struct, free of
+    NULLs from parquet statistics, and only then turns the left join into the
+    inner join that pushes the kept labels into the scan. A tuple is never
+    partly NULL, so its first field is NULL exactly where the tuple is.
     """
-    marked = kept.project(col(column), lit(True).alias("_in")).set_alias("_k")
+    ours = _keys(col("_r", column), fields)
+    marked = kept.project(
+        *(k.alias(f"_k{i}") for i, k in enumerate(_keys(col(column), fields))),
+        lit(True).alias("_in"),
+    ).set_alias("_k")
+    on = reduce(and_, (k == col("_k", f"_k{i}") for i, k in enumerate(ours)))
     return (
         rel.set_alias("_r")
-        .join(marked, col("_r", column) == col("_k", column), how="left")
-        .filter(col("_r", column).isnull() | col("_k", "_in").isnotnull())
+        .join(marked, on, how="left")
+        .filter(ours[0].isnull() | col("_k", "_in").isnotnull())
         .project(*(col("_r", c) for c in rel.columns))
     )
+
+
+def _keys(column: Expression, fields: tuple[str, ...]) -> list[Expression]:
+    """`column`'s `fields`, or `column` itself where it has none."""
+    return [column[f] for f in fields] or [column]
 
 
 def _refusal(keyword: str, value: Any, why: str) -> ValueError:

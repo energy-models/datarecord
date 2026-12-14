@@ -886,7 +886,8 @@ class WorkingRecord(Record):
         `value` takes five forms:
 
         - a scalar, staged at every combination of the listed labels;
-        - a sequence, aligned positionally to the one list keyword;
+        - a sequence, aligned positionally to the one list keyword given,
+          and staged at every label a property keyword selects;
         - a mapping or a one-dimensional labelled series, keyed by labels of
           the series' `index.name` where that names a keyword, else of the
           one keyword not given;
@@ -949,6 +950,8 @@ class WorkingRecord(Record):
         if isinstance(self.schema.resolve(name), tuple):
             self._set_dotted(name, value, labels)
             return
+        given = {c for c, v in labels.items() if _is_labels(v)}
+        asked = set(labels)
         labels, tuples = self._select(name, labels)
         listed = {c: list(v) for c, v in labels.items() if _is_labels(v)}
 
@@ -993,14 +996,30 @@ class WorkingRecord(Record):
             self._require_typed(dim, cast("list[Any]", picked), f"`set({name!r}, ...)`")
             column: dict[str, Sequence[Any]] = {field: cast("list[Any]", picked)}
         elif _is_labels(value):
-            if len(listed) != 1:
+            aligned = sorted(given & listed.keys())
+            if len(aligned) != 1:
+                narrowing = sorted(
+                    given & {c for m in tuples for c in self.schema.over(m)}
+                )
                 msg = (
                     f"`set({name!r}, <sequence>)` aligns to exactly one list "
-                    f"keyword, and was given {sorted(listed) or 'none'}"
+                    f"keyword, and was given {aligned or 'none'}"
                 )
+                if narrowing:
+                    msg += (
+                        f"; {narrowing} narrow the tuples of {sorted(tuples)} instead"
+                    )
+                selected = sorted(listed.keys() - given)
+                if not aligned and len(selected) == 1:
+                    (dim,) = selected
+                    props = ", ".join(f"`{p}`" for p in sorted(asked - labels.keys()))
+                    msg += (
+                        f"; {props} selects `{dim}` labels in no fixed order, so "
+                        f"give them as `{dim}=[...]` to pair each value with one"
+                    )
                 raise ValueError(msg)
-            ((field, picked),) = listed.items()
-            del listed[field]
+            (field,) = aligned
+            picked = listed.pop(field)
             _, values = normalise_value(value, picked)
             column = {field: picked}
         else:

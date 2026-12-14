@@ -16,7 +16,7 @@ The rejected alternative is a nested dimension, labelled by its parent's label a
 
 datarecord states the nesting in one of two flat forms instead. A property maps each label to a label of another dimension: `bus.country` names each bus's country, and you read it as you read `bus.carrier`. A multi-dimension names both in each label: PyPSA's multi-period `snapshot` is a multi-dimension over `(period, timestep)`, one struct column ([below](#why-a-multi-dimension-is-one-struct-column)). With one column per dimension either way, datarecord applies one rule to the axis, the owner map's index and the broadcast rule. No dimension has a parent, so no series can leave a parent's label NULL.
 
-A source whose labels repeat across parents takes the multi-dimension form. PyPSA reuses its timesteps in every period, so the PyPSA tool makes each snapshot the tuple of its period and timestep. "The same timestep in every period" is then the field keyword `timestep=[t]`, which selects that tuple in every period.
+A source whose labels repeat across parents takes the multi-dimension form. PyPSA reuses its timesteps in every period, so the PyPSA tool makes each snapshot the tuple of its period and timestep. "The same timestep in every period" is then the field keyword `timestep=[t]`, which selects that tuple in every period. A network without investment periods gets the same form, a multi-dimension over `(timestep,)`, so `timestep=` addresses a snapshot whatever the network.
 
 ## Why a multi-dimension is one struct column
 
