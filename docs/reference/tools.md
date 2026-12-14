@@ -287,6 +287,45 @@ A kept scenario that no `scenario_weight` row applies to takes its equal share o
 It raises for an attribute whose rows name several labels of a dimension PyPSA holds it without, such as `marginal_cost` over `period`.
 Over fewer periods, it raises where `build_year` or `lifetime` varies along a dimension the selection keeps.
 
+### Planning a build
+
+A plan is a network that is planned as DuckDB relations on the record's connection and not yet built.
+`PyPSA.plan(record)` returns a `NetworkPlan`, and `PyPSA.build(record)` is `PyPSA.plan(record).network()`.
+`plan` takes a selection as `build` does, and raises what `build` raises before it adds a component.
+`PyPSACollection.plans(record)` returns one plan per member, as a `pandas.Series` indexed as the collection.
+
+| Member                   | What it is                                                                                                      |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| `network(series=False)`  | The network `build` returns, without any series value                                                           |
+| `series_columns`         | Each type's PyPSA columns that vary over `snapshot`, outputs among them                                         |
+| `series(ctype, column)`  | The rows `build` places in `c.dynamic[column]`: `entity`, `scenario` where stochastic, the snapshot and `value` |
+| `holders(ctype, column)` | The members `series` has rows of, in `c.static` order                                                           |
+| `snapshot_keys`          | A row per snapshot: the record's `label`, PyPSA's index levels and `position` in `n.snapshots`, from 0          |
+| `columns(ctype)`         | Each PyPSA column the plan reads from an attribute, with that attribute and its port                            |
+| `con`                    | The record's connection                                                                                         |
+
+`series` takes PyPSA's column, so `series("Link", "efficiency2")` returns the Link's `efficiency` at port 2.
+Its snapshot columns are PyPSA's index levels: `snapshot`, or `period` and `timestep` on a multi-period network.
+A selection of one period gives `snapshot`, which `snapshot_keys` joins to the record's own label.
+`series` contains only rows of the type's members at the network's snapshots, with a value.
+A member with no such row keeps its static value, which `network(series=False)` has.
+Where a member has rows at some snapshots only, `build` leaves NaN at the others.
+`holders` is `c.dynamic[column].columns`, except for a column PyPSA keeps no static value of, such as an output.
+`build` then gives every member a column, at the default where it has no row.
+
+A plan lists outputs and inputs alike.
+PyPSA's registry tells them apart: `network(series=False).c[ctype].defaults.status` starts with `Output` for an output.
+A selection's flags can overstate what varies, so a listed column may have no holders.
+
+`columns(ctype)` maps `p0` to `("p", 0)` and a Generator's `p_max_pu` to `("p_max_pu", None)`.
+Whether a one-port type's column is at port 0 depends on whether the record holds its attribute per connection.
+`PyPSA.attribute_of(ctype, column)` reads PyPSA's registry alone, as `to_datarecord` writes results, and `PyPSA.column_of(ctype, attribute, port)` is its inverse.
+A Link's `p` is `("p_internal", None)`, as [results on connections](#results-on-connections) describes.
+
+A plan is valid while the record's connection is open.
+`series` and `snapshot_keys` are lazy relations, which you can join to your own tables on `con`.
+`to_datarecord(n, con, results_only=True, base=record)` takes a network that `network()` built, as it takes one `build` built.
+
 ### Writing results
 
 `to_datarecord(n, con)` writes the whole network, its frames in PyPSA's order.
