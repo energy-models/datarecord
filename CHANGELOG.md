@@ -16,12 +16,26 @@ All notable changes to datarecord are documented here. The format follows
 - `UnsupportedRecordError` says which tool cannot build from the record,
   and names what is missing as missing, apart from what is unsupported
   (#214).
+- `WorkingRecord.set` aligns a sequence to its one list keyword when a
+  property keyword such as `ctype="Generator"` also selects the labels, and
+  stages it at each selected label. It counted the selected labels as a
+  second list keyword and refused the call. A sequence beside a property
+  keyword alone is now refused, where it aligned to the selected labels in
+  no declared order.
+- A revision whose layer declares an attribute its parent's schema lacks
+  reads in a new workspace. The fold raised a `KeyError` for that attribute
+  unless the workspace already held a fold of the parent (#209).
+- The PyPSA tool takes a type's port names from `pypsa.components.port_table`
+  where PyPSA has it, and no longer raises `AttributeError` on such a PyPSA.
 - `PyPSA.to_datarecord` refuses a time series whose column names no
   component of its own type, naming the type, the attribute and the columns.
   A column named like another type's component was written onto that
   component, and one naming nothing failed only at the write.
 - `PyPSA.build` refuses a record whose rows of an attribute name several
   labels of a dim PyPSA's registry declares it without, such as a generator's
+- `PyPSA.build` on a selection narrowed to one period takes about as long as
+  on the whole record. `select` holds the labels it keeps in memory, so
+  DuckDB no longer parses them again as SQL text for every attribute.
 
 ## v0.1.0a3 (2026-12-01)
 

@@ -359,19 +359,19 @@ def numbered_relation(
     dtype: DuckDBPyType,
     number: str,
 ) -> DuckDBPyRelation:
-    """Return `values` as the column `name` of `dtype`, numbered from 0 in their order in `number`.
+    """Return `values` as the column `name` of `dtype`, numbered from 1 in their order in `number`.
 
-    Read once, at the call: the values are bound as one parameter rather than
-    rendered as literals, which a relation re-renders and DuckDB re-parses
-    wherever it is composed, at a cost growing with every value. The rows come
-    from `range`, indexing into the parameter, since DuckDB estimates
-    `unnest` of a parameter at about one row and then builds a hash join on
-    whatever it is joined with, however large.
+    Read once, at the call, and held in client memory, so a relation over it
+    reads it by name and DuckDB plans with its true row count. Left as a
+    parameter, it would be rendered back as literals wherever a relation over
+    it is read as a Python variable, as `scratch_table` does, and re-parsed
+    there at a cost growing with every value; and its `unnest` would be
+    estimated at about one row.
     """
     return con.sql(
-        f"SELECT ($1::{dtype}[])[i + 1] AS {col(name)}, i AS {col(number)} FROM range($2) AS r(i)",
-        params=[list(values), len(values)],
-    )
+        f"SELECT * FROM unnest($1::{dtype}[]) WITH ORDINALITY AS u({col(name)}, {col(number)})",
+        params=[list(values)],
+    ).materialize()
 
 
 def empty_relation(
