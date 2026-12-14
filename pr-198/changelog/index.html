@@ -1315,12 +1315,27 @@ SPDX-License-Identifier: CC-BY-4.0
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li><code>UnsupportedRecordError</code> says which tool cannot build from the record,
+  and names what is missing as missing, apart from what is unsupported
+  (#214).</li>
+<li><code>WorkingRecord.set</code> aligns a sequence to its one list keyword when a
+  property keyword such as <code>ctype="Generator"</code> also selects the labels, and
+  stages it at each selected label. It counted the selected labels as a
+  second list keyword and refused the call. A sequence beside a property
+  keyword alone is now refused, where it aligned to the selected labels in
+  no declared order.</li>
+<li>A revision whose layer declares an attribute its parent's schema lacks
+  reads in a new workspace. The fold raised a <code>KeyError</code> for that attribute
+  unless the workspace already held a fold of the parent (#209).</li>
+<li>The PyPSA tool takes a type's port names from <code>pypsa.components.port_table</code>
+  where PyPSA has it, and no longer raises <code>AttributeError</code> on such a PyPSA.</li>
 <li><code>PyPSA.to_datarecord</code> refuses a time series whose column names no
   component of its own type, naming the type, the attribute and the columns.
   A column named like another type's component was written onto that
   component, and one naming nothing failed only at the write.</li>
-<li><code>PyPSA.build</code> refuses a record whose rows of an attribute name several
-  labels of a dim PyPSA's registry declares it without, such as a generator's</li>
+<li><code>PyPSA.build</code> on a selection narrowed to one period takes about as long as
+  on the whole record. <code>select</code> holds the labels it keeps in memory, so
+  DuckDB no longer parses them again as SQL text for every attribute.</li>
 <li><code>PyPSA.build</code> adds a type's custom columns in the schema's order, the order
   the network held them in, on every call. It took the order from <code>flags()</code>,
   which differs from call to call.</li>
