@@ -10,9 +10,12 @@ SPDX-License-Identifier: CC-BY-4.0
 | -------- | ------------------------------------------------------------------------------------------------------ |
 | Title    | `partial` applies through a field of a multi-dimension                                                 |
 | Author   | Bryn Pickering                                                                                         |
-| Status   | Draft (2026-12-09)                                                                                     |
+| Status   | Implemented (2026-12-14)                                                                               |
 | Requires | [DEP 23](dep-0023-multi-dims.md), [DEP 26](dep-0026-the-fold-reads-each-layer-under-its-own-schema.md) |
 | Created  | 2026-12-09                                                                                             |
+| Version  | v0.1.0a4                                                                                               |
+
+The design landed in [`partial`](../../reference/layers.md#a-field-of-a-multi-dimension) and [the fold](../../reference/resolution.md#the-owner-map). Where they and this DEP differ, follow those pages.
 
 ## Abstract
 
