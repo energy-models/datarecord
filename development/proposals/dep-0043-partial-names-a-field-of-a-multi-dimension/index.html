@@ -2336,7 +2336,7 @@ SPDX-License-Identifier: CC-BY-4.0
 </tr>
 <tr>
 <td>Status</td>
-<td>Draft (2026-12-09)</td>
+<td>Implemented (2026-12-14)</td>
 </tr>
 <tr>
 <td>Requires</td>
@@ -2346,8 +2346,13 @@ SPDX-License-Identifier: CC-BY-4.0
 <td>Created</td>
 <td>2026-12-09</td>
 </tr>
+<tr>
+<td>Version</td>
+<td>v0.1.0a4</td>
+</tr>
 </tbody>
 </table>
+<p>The design landed in <a href="../../../reference/layers/#a-field-of-a-multi-dimension"><code>partial</code></a> and <a href="../../../reference/resolution/#the-owner-map">the fold</a>. Where they and this DEP differ, follow those pages.</p>
 <h2 id="abstract">Abstract<a class="headerlink" href="#abstract" title="Permanent link">&para;</a></h2>
 <p>A dimension in <code>partial</code> that is a plain field of a multi-dimension outside <code>partial</code> also sets the ownership of the attributes over that multi-dimension. With <code>period</code> in <code>partial</code>, a layer owns <code>p</code> over <code>snapshot</code> per period, so a layer that writes 2050 holds 2050's series alone and a read takes the other periods from the layers below. No schema key is added.</p>
 <h2 id="motivation">Motivation<a class="headerlink" href="#motivation" title="Permanent link">&para;</a></h2>
