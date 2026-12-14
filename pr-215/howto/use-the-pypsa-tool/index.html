@@ -1444,7 +1444,7 @@ SPDX-License-Identifier: CC-BY-4.0
 <a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="n">w</span><span class="o">.</span><span class="n">remove</span><span class="p">(</span><span class="s2">"bus"</span><span class="p">,</span> <span class="p">[</span><span class="s2">"north"</span><span class="p">])</span>
 <a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="nb">print</span><span class="p">(</span><span class="n">PyPSA</span><span class="o">.</span><span class="n">verify</span><span class="p">(</span><span class="n">w</span><span class="p">)</span><span class="o">.</span><span class="n">describe</span><span class="p">())</span>
 </code></pre></div>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>missing attributes [('Generator', 'bus'), ('Line', 'bus0')]
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>attributes [('Generator', 'bus'), ('Line', 'bus0')]
 </code></pre></div>
 <p><code>wind1</code> and <code>line</code> lost their connections at <code>north</code>, so each lacks a port's bus: <code>bus</code> of <code>wind1</code> and <code>bus0</code> of <code>line</code>. <code>PyPSA.build</code> raises <code>UnsupportedRecordError</code> with the same list for such a record.</p>
 <h2 id="edit-the-inputs">Edit the inputs<a class="headerlink" href="#edit-the-inputs" title="Permanent link">&para;</a></h2>
