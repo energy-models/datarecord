@@ -22,7 +22,6 @@
       rangeStrategy: "widen",
       minimumReleaseAge: "7 days",
       internalChecksFilter: "none",
-      prCreation: "not-pending",
       postUpgradeTasks: {
         commands: ["pixi update --no-install duckdb python-duckdb"],
         fileFilters: ["pixi.lock"],

@@ -29,12 +29,38 @@ All notable changes to datarecord are documented here. The format follows
 
 ### Fixed
 
+- `UnsupportedRecordError` says which tool cannot build from the record,
+  and names what is missing as missing, apart from what is unsupported
+  (#214).
+- `WorkingRecord.set` aligns a sequence to its one list keyword when a
+  property keyword such as `ctype="Generator"` also selects the labels, and
+  stages it at each selected label. It counted the selected labels as a
+  second list keyword and refused the call. A sequence beside a property
+  keyword alone is now refused, where it aligned to the selected labels in
+  no declared order.
+- A revision whose layer declares an attribute its parent's schema lacks
+  reads in a new workspace. The fold raised a `KeyError` for that attribute
+  unless the workspace already held a fold of the parent (#209).
+- The PyPSA tool takes a type's port names from `pypsa.components.port_table`
+  where PyPSA has it, and no longer raises `AttributeError` on such a PyPSA.
 - `PyPSA.to_datarecord` refuses a time series whose column names no
   component of its own type, naming the type, the attribute and the columns.
   A column named like another type's component was written onto that
   component, and one naming nothing failed only at the write.
-- `PyPSA.build` refuses a record whose rows of an attribute name several
-  labels of a dim PyPSA's registry declares it without, such as a generator's
+- `PyPSA.build` on a selection narrowed to one period takes about as long as
+  on the whole record. `select` holds the labels it keeps in memory, so
+  DuckDB no longer parses them again as SQL text for every attribute.
+- `PyPSA.build` adds a type's custom columns in the schema's order, the order
+  the network held them in, on every call. It took the order from `flags()`,
+  which differs from call to call.
+- `PyPSA.build` needs about the memory of the series frames it returns,
+  rather than several times it. It scatters the rows into each frame batch
+  by batch and no longer copies the frame, and DuckDB now hashes the small
+  snapshot and column lookups rather than the rows. The full-resolution
+  Europe network builds in 11 GB instead of about 40 GB.
+- The PyPSA tool's melted series carry an exact row estimate, no longer one
+  row per entity, so a join with them hashes the smaller side rather than
+  running out of memory on a full-resolution network.
 
 ## v0.1.0a3 (2026-12-01)
 

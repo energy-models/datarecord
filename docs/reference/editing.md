@@ -86,13 +86,13 @@ A property of a multi-dimension selects its tuples the same way, and a field key
 
 ### Values
 
-| `value`  | Meaning                            | Keywords                                         |
-| -------- | ---------------------------------- | ------------------------------------------------ |
-| scalar   | staged at every listed combination | an omitted keyword broadcasts                    |
-| sequence | aligned by position                | exactly one list keyword, of the same length     |
-| mapping  | keys are labels of one keyword     | the one keyword not given                        |
-| series   | index is labels of one keyword     | the index's name, else the one keyword not given |
-| frame    | supplies its own labels            | single labels that complete it                   |
+| `value`  | Meaning                            | Keywords                                                 |
+| -------- | ---------------------------------- | -------------------------------------------------------- |
+| scalar   | staged at every listed combination | an omitted keyword broadcasts                            |
+| sequence | aligned by position                | exactly one list keyword given, of the sequence's length |
+| mapping  | keys are labels of one keyword     | the one keyword not given                                |
+| series   | index is labels of one keyword     | the index's name, else the one keyword not given         |
+| frame    | supplies its own labels            | single labels that complete it                           |
 
 A frame is a DuckDB relation, or a pandas, polars or arrow frame that DuckDB scans.
 Over a multi-dimension, a frame has the struct column, such as `connection STRUCT(entity, bus)`, and `set` refuses one with the fields as flat columns.

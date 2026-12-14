@@ -9,6 +9,7 @@ Notes
 - [consuming a record](https://energy-models.github.io/datarecord/reference/tools/)
 """
 
+import json
 import shutil
 from dataclasses import replace
 from pathlib import Path
@@ -24,7 +25,7 @@ from duckdb import DuckDBPyRelation
 
 from datarecord import Revision, Workspace
 from datarecord.schema.specs import Dimension, PropertySpec
-from datarecord.tools.base import Schema, UnsupportedRecordError
+from datarecord.tools.base import Requirements, Schema, UnsupportedRecordError
 from datarecord.tools.pypsa import (
     CTYPE,
     PyPSA,
@@ -636,6 +637,34 @@ def test_the_record_layer_imports_no_tool():
         "assert 'pypsa' not in sys.modules, sorted(sys.modules)"
     )
     assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
+
+
+@pytest.mark.parametrize(
+    ("found", "message"),
+    [
+        (
+            Requirements(attributes=frozenset({("Generator", "bus")})),
+            "missing attributes [('Generator', 'bus')]",
+        ),
+        (
+            Requirements(unsupported_dimensions=frozenset({"weather_year"})),
+            "unsupported dimensions ['weather_year']",
+        ),
+        (
+            Requirements(
+                dimensions=frozenset({"snapshot"}),
+                unsupported_dimensions=frozenset({"weather_year"}),
+            ),
+            "missing dimensions ['snapshot']; unsupported dimensions ['weather_year']",
+        ),
+    ],
+)
+def test_unsupported_record_error_keeps_missing_apart(found, message):
+    """The error words a `verify` result; `describe` stays neutral for a `requires` result too."""
+    assert str(UnsupportedRecordError("pypsa", found)) == (
+        f"the pypsa tool cannot build from this record: {message}"
+    )
+    assert "missing" not in found.describe(), "describe also summarises requires()"
 
 
 @pytest.fixture(scope="module")
@@ -2908,6 +2937,24 @@ class TestPyPSA:
         split = rows.filter("entity = 'split'")
         assert len(split) == 2, "one row per snapshot, NaN included"
 
+    def test_the_melt_is_estimated_at_its_row_count(self, workspace):
+        """A join hashes the smaller side only if the melted series are not estimated at one row per entity."""
+        n = pypsa.Network()
+        n.set_snapshots(pd.date_range("2030-01-01", periods=100, freq="h"))
+        n.add("Bus", "north")
+        names = [f"gen{i}" for i in range(20)]
+        n.add("Generator", names, bus="north")
+        n.c["Generator"].dynamic["p_max_pu"] = pd.DataFrame(
+            0.5, index=n.snapshots, columns=names
+        )
+
+        rows = PyPSA.to_datarecord(n, workspace.con).attributes["p_max_pu"]
+        plan = workspace.con.sql(f"EXPLAIN (FORMAT JSON) {rows.sql_query()}")
+        root = json.loads(plan.fetchall()[0][1])[0]
+        assert int(root["extra_info"]["Estimated Cardinality"]) == len(rows) == 2000, (
+            "estimated at one row per snapshot and generator"
+        )
+
     def test_a_name_is_never_an_identifier_between_long_and_wide(self, store):
         """Each name is stored and comes back as its own series.
 
@@ -3668,7 +3715,8 @@ class TestPyPSA:
         ).commit()
         missing = PyPSACollection.verify(revision.record)
         assert missing.unsupported_dimensions == set(own)
-        with pytest.raises(UnsupportedRecordError, match="unsupported dimensions"):
+        refused = "tool cannot build from this record: unsupported dimensions"
+        with pytest.raises(UnsupportedRecordError, match=refused):
             PyPSACollection.build(revision.record)
 
     @pytest.mark.parametrize(
@@ -4143,3 +4191,14 @@ class TestPyPSA:
         (dim,) = labels
         with pytest.raises(ValueError, match=rf"not \[.*'{dim}'\]"):
             method(single_revision.record.select(**labels))
+
+    def test_custom_columns_keep_their_order(self, store, ac_dc):
+        """A type's custom columns come back in the order the network held them, the schema's, whatever order `flags()` lists them in."""
+        n = ac_dc.copy()
+        n.c.Line.static["zeta"] = 1.0
+        n.c.Line.static["alpha"] = 2.0
+
+        built = PyPSA.build(export_network(n, store).record)
+
+        custom = [c for c in built.c.Line.static if c in ("zeta", "alpha")]
+        assert custom == ["zeta", "alpha"], "declaration order, not name order"

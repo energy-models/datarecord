@@ -264,7 +264,7 @@ print(south_price.df().pivot(index="timestep", columns="weather_year", values="v
 ```
 
 ```text
-record cannot build a pypsa model; missing: unsupported dimensions ['weather_year']
+the pypsa tool cannot build from this record: unsupported dimensions ['weather_year']
 weather_year         2012  2013
 timestep
 2030-01-01 00:00:00  -0.0  50.0
