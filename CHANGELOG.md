@@ -22,6 +22,10 @@ All notable changes to datarecord are documented here. The format follows
   built network again to rewrite it, as
   `PyPSA.to_datarecord(PyPSA.build(old.record), con)` committed as a new root
   (#205).
+- `select` keeping labels of a multi-dimension, such as `timestep=` on a
+  PyPSA `snapshot`, joins on its fields, so DuckDB filters the attribute's
+  rows in the scan as it does for a plain dimension. Selecting half the
+  snapshots of 17.5 million rows takes half the time it did.
 
 ### Fixed
 
