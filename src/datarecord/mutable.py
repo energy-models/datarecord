@@ -951,6 +951,7 @@ class WorkingRecord(Record):
             self._set_dotted(name, value, labels)
             return
         given = {c for c, v in labels.items() if _is_labels(v)}
+        asked = set(labels)
         labels, tuples = self._select(name, labels)
         listed = {c: list(v) for c, v in labels.items() if _is_labels(v)}
 
@@ -1007,6 +1008,12 @@ class WorkingRecord(Record):
                 if narrowing:
                     msg += (
                         f"; {narrowing} narrow the tuples of {sorted(tuples)} instead"
+                    )
+                selected = sorted(listed.keys() - given)
+                if selected:
+                    msg += (
+                        f"; to align to the labels {sorted(asked - labels.keys())} "
+                        f"select, give them as a list for {selected}"
                     )
                 raise ValueError(msg)
             (field,) = aligned
