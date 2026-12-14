@@ -26,7 +26,7 @@ from collections.abc import Callable, Container, Iterable, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from functools import cache, cached_property, reduce
-from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple
+from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple, Protocol
 
 import numpy as np
 import pandas as pd
@@ -55,7 +55,7 @@ from datarecord.protocols import Flags, LazyRelations, RecordLike, Relations
 from datarecord.resolve.fold import Fold
 from datarecord.schema.categories import matching, with_defaults
 from datarecord.schema.schema import Schema as RecordSchema
-from datarecord.schema.schema import cast_declared, packed, unpacked
+from datarecord.schema.schema import cast_declared, declaring, packed, unpacked
 from datarecord.schema.specs import (
     AttributeSpec,
     Dimension,
@@ -958,98 +958,88 @@ def _custom_names(c: pypsa.Components) -> list[str]:
     ]
 
 
-@dataclass(frozen=True)
-class _Custom:
-    """A network's custom static columns, as the schema declares them.
+def _custom_series_names(c: pypsa.Components) -> list[str]:
+    """`c`'s series with a column that PyPSA's registry has no entry for, but `_DERIVED`."""
+    derived = _DERIVED.get(c.name, frozenset())
+    return [
+        name
+        for name, wide in c.dynamic.items()
+        if name not in c.defaults.index and name not in derived and not wide.empty
+    ]
 
-    A text column, one that as an attribute would hold one name over two
-    dimensions, or any column of a `_CATALOG_TYPES` type, is a property of its
-    type's dimension; any other an attribute over it.
+
+def _custom_columns(n: pypsa.Network) -> dict[str, list[str]]:
+    """Each exported type but Shape with its custom columns, static ones and series, in network order."""
+    columns = {
+        c.name: list(dict.fromkeys([*_custom_names(c), *_custom_series_names(c)]))
+        for c in n.components
+        if _exported(c) and c.name != _SHAPE
+    }
+    return {ctype: names for ctype, names in columns.items() if names}
+
+
+def _refuse_unplaceable(n: pypsa.Network) -> None:
+    """Refuse a custom column that no property or attribute can hold.
+
+    Raises
+    ------
+    ValueError
+        If a Shape carries a custom column, or one is named like a shape's
+        geometry (`shape_`) or a dimension of the record's rows (`_ROW_DIMS`).
 
     Notes
     -----
     - [custom columns](https://energy-models.github.io/datarecord/reference/tools/#custom-columns)
     """
-
-    #: Exported type -> its custom columns and their dtypes.
-    columns: dict[str, dict[str, str]]
-    #: Dimension -> its custom properties and their dtypes.
-    properties: dict[str, dict[str, str]]
-    #: The custom attributes, each over its type's dimension.
-    attributes: dict[str, AttributeSpec]
-
-    @classmethod
-    def of(cls, n: pypsa.Network) -> _Custom:
-        """Place `n`'s custom columns.
-
-        Raises
-        ------
-        ValueError
-            If types of one dimension carry a custom property with different dtypes,
-            a custom column is named like a shape's geometry (`shape_`) or a
-            dimension of the record's rows (`_ROW_DIMS`), or a Shape carries one.
-        """
-        columns: dict[str, dict[str, str]] = {}
-        for c in n.components:
-            if not (_exported(c) and (names := _custom_names(c))):
-                continue
-            geometric = [name for name in names if name.startswith(_SHAPE_PREFIX)]
-            if c.name == _SHAPE or geometric:
-                msg = (
-                    f"The custom columns {geometric or names} of {c.name} have no "
-                    f"place: a shape is the property `{_SHAPE_PREFIX}{{type}}` of the "
-                    "label it outlines, so a Shape takes PyPSA's columns alone and "
-                    f"no other column is named `{_SHAPE_PREFIX}...`"
-                )
-                raise ValueError(msg)
-            clashing = sorted(_ROW_DIMS.intersection(names))
-            if clashing:
-                msg = (
-                    f"The custom columns {clashing} of {c.name} have no place: "
-                    f"{sorted(_ROW_DIMS)} are dimensions of a record's rows, so no property or "
-                    "attribute is named like one"
-                )
-                raise ValueError(msg)
-            static = _own_static(c)
-            columns[c.name] = {name: _column_dtype(static[name]) for name in names}
-        declared = _registry().schema.attributes
-        dims: dict[str, set[str]] = {}
-        for ctype, typed in columns.items():
-            for name in typed:
-                dims.setdefault(name, set()).add(_dim_of(ctype))
-        placed = {
-            (_dim_of(ctype), name)
-            for ctype, typed in columns.items()
-            for name, dtype in typed.items()
-            if dtype == "str"
-            or ctype in _CATALOG_TYPES
-            or len(dims[name]) > 1
-            or (
-                name in declared
-                and declared[name].dims != _static_dims(name, _dim_of(ctype))
+    for c in n.components:
+        names = [*_custom_names(c), *_custom_series_names(c)]
+        if not (_exported(c) and names):
+            continue
+        geometric = [name for name in names if name.startswith(_SHAPE_PREFIX)]
+        if c.name == _SHAPE or geometric:
+            msg = (
+                f"The custom columns {geometric or names} of {c.name} have no "
+                f"place: a shape is the property `{_SHAPE_PREFIX}{{type}}` of the "
+                "label it outlines, so a Shape takes PyPSA's columns alone and "
+                f"no other column is named `{_SHAPE_PREFIX}...`"
             )
-        }
-        carried: dict[tuple[str, str], dict[str, str]] = {}
-        attributes: dict[str, AttributeSpec] = {}
-        for ctype, typed in columns.items():
-            dim = _dim_of(ctype)
-            for name, dtype in typed.items():
-                if (dim, name) in placed:
-                    carried.setdefault((dim, name), {})[ctype] = dtype
-                else:
-                    attributes.setdefault(
-                        name, AttributeSpec(dtype=dtype, dims=_static_dims(name, dim))
-                    )
-        properties: dict[str, dict[str, str]] = {}
-        for (dim, name), by_type in carried.items():
-            if len(set(by_type.values())) > 1:
-                msg = (
-                    f"The custom column `{name}` is a property of `{dim}` with "
-                    f"one dtype, but its types carry it as {by_type}"
-                )
-                raise ValueError(msg)
-            properties.setdefault(dim, {})[name] = next(iter(by_type.values()))
-        return cls(columns, properties, attributes)
+            raise ValueError(msg)
+        clashing = sorted(_ROW_DIMS.intersection(names))
+        if clashing:
+            msg = (
+                f"The custom columns {clashing} of {c.name} have no place: "
+                f"{sorted(_ROW_DIMS)} are dimensions of a record's rows, so no property or "
+                "attribute is named like one"
+            )
+            raise ValueError(msg)
+
+
+def _property_only(custom: Mapping[str, Sequence[str]], name: str) -> bool:
+    """Whether only a property can hold the custom column `name` of the types in `custom`.
+
+    It can where types of two dimensions carry it, as one attribute over both
+    would read a NULL in either as every label; where a `_CATALOG_TYPES` type
+    carries it, every input of which is a property; or where PyPSA's registry
+    declares an attribute `name` over other dimensions, which the column's
+    rows would widen.
+    """
+    ctypes = [ctype for ctype, names in custom.items() if name in names]
+    dims = {_dim_of(ctype) for ctype in ctypes}
+    registered = _registry().schema.attributes.get(name)
+    return (
+        len(dims) > 1
+        or any(ctype in _CATALOG_TYPES for ctype in ctypes)
+        or (registered is not None and not _static_dims(name, *dims) <= registered.dims)
+    )
+
+
+def _writes(schema: RecordSchema, ctype: str, name: str) -> bool:
+    """Whether `schema` declares a place for column `name` of a `ctype`: a property of its dimension, or an attribute over it."""
+    dim = _dim_of(ctype)
+    spec = schema.attributes.get(name)
+    return name in schema.properties.get(dim, {}) or (
+        spec is not None and dim in spec.dims
+    )
 
 
 def _outlined(n: pypsa.Network, con: DuckDBPyConnection) -> dict[str, pd.DataFrame]:
@@ -1131,8 +1121,8 @@ _INFERRED = {
 }
 
 
-def _column_dtype(values: pd.Series) -> str:
-    """Return the mathspec dtype to declare a custom static column with, by its non-null values: `str` unless they are bool, int or float."""
+def _column_dtype(values: pd.Series | np.ndarray) -> str:
+    """Return the mathspec dtype to declare a custom column with, by its non-null values: `str` unless they are bool, int or float."""
     return _INFERRED.get(pd.api.types.infer_dtype(values, skipna=True), "str")
 
 
@@ -1709,7 +1699,8 @@ def _over_periods(
     """The multi-period network holding every member's period, its axes and components the union of theirs (`_merge`).
 
     Its network attributes, `meta` and CRS are the first member's. With
-    `results_only` only the results are merged, the rest the first holder's.
+    `results_only` only the results and custom columns are merged, the rest
+    the first holder's.
 
     Notes
     -----
@@ -1745,20 +1736,17 @@ def _over_periods(
         static = pd.concat(statics.values())
         merged.c[ctype].static = static[~static.index.duplicated()].reindex(names)
     inputs = _registry().inputs
-    _merge(
-        merged,
-        members,
-        lambda c: (
-            _result_attributes(c, inputs)
-            if results_only
-            else {
-                attr
-                for m in members.values()
-                for attr in [*m.c[c.name].static.columns, *m.c[c.name].dynamic]
-            }
-        ),
-        con,
-    )
+
+    def merging(c: pypsa.Components) -> set[str]:
+        parts = [m.c[c.name] for m in members.values()]
+        if not results_only:
+            return {a for part in parts for a in [*part.static.columns, *part.dynamic]}
+        custom = {
+            a for p in parts for a in [*_custom_names(p), *_custom_series_names(p)]
+        }
+        return custom | set(_result_attributes(c, inputs))
+
+    _merge(merged, members, merging, con)
     for ctype, statics in held.items():
         _retire(merged.c[ctype], statics, list(members))
     return merged
@@ -1951,6 +1939,54 @@ def _shared_across_scenarios(rows: pd.DataFrame) -> pd.DataFrame:
 
 
 # -- the tool ---------------------------------------------------------------
+
+
+class PyPSASource(RecordLike, Protocol):
+    """A network or a collection presented as a record, as `to_datarecord` returns it, which writes a custom column once declared.
+
+    Notes
+    -----
+    - [custom columns](https://energy-models.github.io/datarecord/reference/tools/#custom-columns)
+    """
+
+    def declare(
+        self,
+        names: str | Iterable[str],
+        spec: PropertySpec | AttributeSpec | Mapping[str, Any] | None = None,
+    ) -> None:
+        """Declare custom columns of the network for the layer to write, in place.
+
+        A custom column, one neither PyPSA nor the record declares, is written
+        only once declared. A dotted `dim.name` declares a property of `dim`,
+        and a plain name an attribute. With `spec` None, each name's dtype and
+        dimensions are inferred from its values and where it is. A given `spec`
+        applies to every name, and may declare dimensions the column lacks,
+        written NULL, which reads as every label. A mapping `spec` sets only
+        its keys, over the spec inferred for each name. A name the record
+        declares already widens its spec as `compatible_with` accepts.
+
+        Raises
+        ------
+        KeyError
+            If a name is no custom column of the network, a dotted one none of
+            a type of `dim`.
+        ValueError
+            If the source has been read, a name is declared twice, `spec` is
+            not of the kind its name gives, does not validate as it, or lacks
+            a dimension of the column,
+            a name is dotted in a results layer or for a series, a plain name
+            is a column only a property can hold, a series is text, two types
+            carry the column with two dtypes, a property differs by scenario
+            or names no label of the dimension it refers to, or the widened
+            schema is invalid or incompatible.
+
+        Notes
+        -----
+        - [custom columns](https://energy-models.github.io/datarecord/reference/tools/#custom-columns)
+        - [the broadcast rule](https://energy-models.github.io/datarecord/reference/data-model/#the-broadcast-rule)
+        - [compatibility](https://energy-models.github.io/datarecord/reference/schema/#compatibility)
+        """
+        ...
 
 
 class PyPSATool(Tool):
@@ -2231,7 +2267,8 @@ class PyPSATool(Tool):
         *,
         results_only: bool = False,
         base: RecordLike | None = None,
-    ) -> RecordLike:
+        raise_on_unknown: bool = False,
+    ) -> PyPSASource:
         """Present a `Network` as the `Record` `write_layer` persists.
 
         The inverse of `build`: static and series values become long rows on
@@ -2257,6 +2294,18 @@ class PyPSATool(Tool):
         the record's dimension of its own, the network is that member, written as
         `PyPSACollection` writes a collection of it alone.
 
+        A custom column, one PyPSA's schema lacks, is written where the record
+        declares it: as `base` does, or as `PyPSASource.declare` declares it
+        on the returned source before the commit. A full export writes those
+        `base` declares and those declared on the source, `results_only` only
+        those declared on the source.
+
+        Parameters
+        ----------
+        raise_on_unknown
+            Raise, rather than warn, where a custom column is declared by
+            neither, at the first read of the source's schema.
+
         Raises
         ------
         ValueError
@@ -2270,19 +2319,27 @@ class PyPSATool(Tool):
             `scenario` of fewer scenarios than the record holds, or a
             network's results holding a snapshot, bus, entity or global
             constraint `base` lacks.
-            On a full export: if types of one dimension carry a custom property
-            with different dtypes, a custom column is named `shape_...` or
-            like `snapshot`, `timestep`, `period`, `scenario`, `entity` or
-            `connection`, or a Shape carries one; if a shape lacks
-            `component`, `idx` or `type`, two share all three, one on a PyPSA
-            type names no member the network writes, or one's `component`
-            names a dimension PyPSA's schema declares; or if a custom text column
-            named like a dimension holds a value naming no label of it.
+            If a custom column is named `shape_...` or like `snapshot`,
+            `timestep`, `period`, `scenario`, `entity` or `connection`, or a
+            Shape carries one. On a full export: if a shape lacks `component`,
+            `idx` or `type`, two share all three, one on a PyPSA type names no
+            member the network writes, or one's `component` names a dimension
+            PyPSA's schema declares; or if a custom text column `base` declares
+            as referring to a dimension holds a value naming no label of it.
+            With `raise_on_unknown`, at the first read of the schema, if a
+            custom column is declared by neither `base` nor the source.
         UnsupportedRecordError
             If two component types share a name.
 
+        Warns
+        -----
+        UserWarning
+            Without `raise_on_unknown`, at the first read of the schema, naming
+            each custom column declared by neither, which the layer leaves out.
+
         Notes
         -----
+        - [custom columns](https://energy-models.github.io/datarecord/reference/tools/#custom-columns)
         - [ports](https://energy-models.github.io/datarecord/reference/tools/#ports)
         - [a label is unique within its dimension](https://energy-models.github.io/datarecord/reference/format/#labels)
         - [writing a whole record](https://energy-models.github.io/datarecord/reference/layers/)
@@ -2318,7 +2375,7 @@ class PyPSATool(Tool):
                     "`results_only=True` only"
                 )
                 raise ValueError(msg)
-        source = self._source(model, con, base, results_only)
+        source = self._source(model, con, base, results_only, raise_on_unknown)
         if not own:
             return source
         (dim,) = own
@@ -2330,6 +2387,7 @@ class PyPSATool(Tool):
         con: DuckDBPyConnection,
         base: RecordLike | None,
         results_only: bool,
+        raise_on_unknown: bool,
     ) -> _NetworkSource:
         """`n` as a full export, over `base` where given, or as results over `base`, once it is checked writable.
 
@@ -2360,9 +2418,11 @@ class PyPSATool(Tool):
             period = None
             if isinstance(base, Selection) and PERIOD in _squeezed(base):
                 period = base.labels[PERIOD]
-            source: _NetworkSource = _ResultsSource(n, con, _untimed(base), period)
+            source: _NetworkSource = _ResultsSource(
+                n, con, _untimed(base), raise_on_unknown, period=period
+            )
         else:
-            source = _NetworkSource(n, con, base)
+            source = _NetworkSource(n, con, base, raise_on_unknown)
         source.check()
         return source
 
@@ -2647,9 +2707,21 @@ class _NetworkSource:
     con: DuckDBPyConnection
     #: The record this export is written over, `None` for one over nothing.
     base: RecordLike | None
+    #: Whether an undeclared custom column raises at the first read of `schema`, rather than warning.
+    raise_on_unknown: bool = False
+    #: The custom columns `declare` added, by the name it took.
+    _declared: dict[str, PropertySpec | AttributeSpec] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
+    #: Each declared custom property's frame by its dotted name, as `_custom_property` fills it.
+    _custom_frames: dict[str, pd.DataFrame] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
 
     #: Whether a static value or series repeating what the record resolves without it is left out (`_changing`, `_differing`).
     _LEAVES_OUT_REPEATS: ClassVar[bool] = True
+    #: Whether the layer writes properties, which `declare` then takes dotted.
+    _DECLARES_PROPERTIES: ClassVar[bool] = True
 
     @cached_property
     def _own_statics(self) -> dict[str, pd.DataFrame]:
@@ -2664,7 +2736,7 @@ class _NetworkSource:
 
     @cached_property
     def _members(self) -> dict[str, pd.DataFrame]:
-        """Each `_AXIS_TYPES` and component type's members beyond PyPSA's library (`_own_static`) as labels of its dimension, with the properties of that dimension it has columns for and its bus columns, by type, component types in PyPSA's order.
+        """Each `_AXIS_TYPES` and component type's members beyond PyPSA's library (`_own_static`) as labels of its dimension, with the properties of that dimension `_layout` declares that it has columns for and its bus columns, by type, component types in PyPSA's order.
 
         Raises
         ------
@@ -2676,7 +2748,7 @@ class _NetworkSource:
         for ctype in [*_AXIS_TYPES, *entities]:
             c, dim = self.n.c[ctype], _dim_of(ctype)
             static = self._own(c)
-            columns = [p for p in self.schema.properties[dim] if p in static.columns]
+            columns = [p for p in self._layout.properties[dim] if p in static.columns]
             frame = static[[*columns, *_port_table(ctype).buses(c).values()]]
             frame = frame.rename_axis(index={"name": dim}).reset_index()
             frame = _none_for_empty(frame, columns)
@@ -2684,9 +2756,41 @@ class _NetworkSource:
         return members
 
     @cached_property
-    def custom(self) -> _Custom:
-        """The network's custom static columns, placed (`_Custom.of`)."""
-        return _Custom.of(self.n)
+    def _custom(self) -> dict[str, list[str]]:
+        """The network's custom columns by type (`_custom_columns`)."""
+        return _custom_columns(self.n)
+
+    def _custom_property(self, name: str) -> pd.DataFrame:
+        """The custom property `name`, `subject.column`, as `(subject, column)` rows of every type of `subject` carrying it, built once.
+
+        Raises
+        ------
+        ValueError
+            If its values differ by scenario (`_unscoped`).
+        """
+        if name not in self._custom_frames:
+            subject, _, column = name.partition(".")
+            frames = [
+                _unscoped(
+                    self._own(self.n.c[ctype])[[column]]
+                    .rename_axis(index={"name": subject})
+                    .reset_index(),
+                    [subject],
+                    ctype,
+                    self.con,
+                )
+                for ctype in self._carriers(column, subject)
+            ]
+            self._custom_frames[name] = pd.concat(frames, ignore_index=True)
+        return self._custom_frames[name]
+
+    def _carriers(self, column: str, dim: str | None = None) -> list[str]:
+        """The types carrying the custom column `column`, those of `dim` alone where given."""
+        return [
+            ctype
+            for ctype, names in self._custom.items()
+            if column in names and dim in (None, _dim_of(ctype))
+        ]
 
     @cached_property
     def _shapes(self) -> dict[str, pd.DataFrame]:
@@ -2700,7 +2804,7 @@ class _NetworkSource:
         return [dim for dim in self._shapes if dim not in declared]
 
     def check(self) -> None:
-        """Refuse a network a full export cannot write: a property of a label or entity differing by scenario (`_unscoped`), its shapes as `_outlined` refuses them, or a custom property referring to a dimension with a value naming no label of it.
+        """Refuse a network a full export cannot write: a property of a label or entity differing by scenario (`_unscoped`), its shapes as `_outlined` refuses them, a custom column as `_refuse_unplaceable` refuses it, or a value of a property `base` declares referring to a dimension that names no label of it.
 
         Raises
         ------
@@ -2711,44 +2815,59 @@ class _NetworkSource:
         -----
         - [custom columns](https://energy-models.github.io/datarecord/reference/tools/#custom-columns)
         """
+        _refuse_unplaceable(self.n)
         _ = self._axes, self._entity_frame  # forced, so `_members` refuses at the call
-        schema = self.schema
-        for subject, typed in self.custom.properties.items():
-            for name in typed:
-                dim = schema.properties[subject][name].one_of
-                if dim is None:
-                    continue
-                values = self.properties[subject].project(col(name)).df()[name]
-                axis = self.dimensions.get(dim)
-                labels = (
-                    schema.dimensions[dim].one_of or ()
-                    if axis is None
-                    else {label for (label,) in axis.fetchall()}
-                )
-                unknown = sorted(set(values.dropna()) - set(labels))
-                if unknown:
-                    msg = (
-                        f"`{subject}.{name}` names {unknown}, no label of `{dim}`: "
-                        "a custom text column named like a dimension refers to it"
+        for ctype, names in self._custom.items():
+            dim = _dim_of(ctype)
+            held = self._layout.properties.get(dim, {})
+            frame = self._entity_frame if dim == ENTITY else self._axes[dim]
+            for name in names:
+                if name in held:
+                    self._refuse_unknown_labels(
+                        f"{dim}.{name}", held[name], frame[name]
                     )
-                    raise ValueError(msg)
+
+    def _refuse_unknown_labels(
+        self, name: str, spec: PropertySpec, values: pd.Series
+    ) -> None:
+        """Refuse a value of the property `name` referring to a dimension that names no label of it.
+
+        Raises
+        ------
+        ValueError
+            If one does.
+        """
+        dim = spec.one_of
+        if dim is None:
+            return
+        axis = self.dimensions.get(dim)
+        labels = (
+            self._layout.dimensions[dim].one_of or ()
+            if axis is None
+            else {label for (label,) in axis.fetchall()}
+        )
+        unknown = sorted(set(values.dropna()) - set(labels))
+        if unknown:
+            msg = (
+                f"`{name}` names {unknown}, no label of `{dim}`: "
+                "a custom text column named like a dimension refers to it"
+            )
+            raise ValueError(msg)
 
     @cached_property
-    def schema(self) -> RecordSchema:
-        """The registry's schema, widened by this network's shapes, custom columns, multi-period `snapshot` and `meta`, then by `base`'s properties.
-
-        A custom text property named like a dimension refers to it.
+    def _layout(self) -> RecordSchema:
+        """The registry's schema, widened by this network's shapes, multi-period `snapshot` and `meta`, then by `base`'s properties and attributes: `schema` before the declarations, with the same dimensions.
 
         Notes
         -----
         - [the schema](https://energy-models.github.io/datarecord/reference/schema/)
-        - [custom columns](https://energy-models.github.io/datarecord/reference/tools/#custom-columns)
         - [geometry](https://energy-models.github.io/datarecord/reference/tools/#geometry)
         - [property columns a layer omits](https://energy-models.github.io/datarecord/reference/layers/#property-columns-a-layer-omits)
         """
-        base = _registry().schema
-        dimensions = dict(base.dimensions)
-        properties = dict(base.properties)
+        registry = _registry().schema
+        dimensions = dict(registry.dimensions)
+        properties = dict(registry.properties)
+        attributes = dict(registry.attributes)
         if PERIOD in self._snapshots:
             dimensions[SNAPSHOT] = Dimension(
                 over=[PERIOD, TIMESTEP],
@@ -2760,36 +2879,292 @@ class _NetworkSource:
             geometry = PropertySpec(dtype="str", description=_GEOMETRY)
             outlines = {name: geometry for name in frame.columns if name != dim}
             properties[dim] = properties.get(dim, {}) | outlines
-        custom = self.custom
-        for dim, typed in custom.properties.items():
-            properties[dim] = properties[dim] | {
-                name: PropertySpec(one_of=name)
-                if dtype == "str" and name in dimensions
-                else PropertySpec(dtype=dtype)
-                for name, dtype in typed.items()
-                if name not in properties[dim]
-            }
         if self.base is not None:
             for dim, held in self.base.schema.properties.items():
                 if dim in dimensions:
                     properties[dim] = held | properties.get(dim, {})
+            attributes = {
+                name: spec
+                for name, spec in self.base.schema.attributes.items()
+                if spec.dims <= dimensions.keys()
+            } | attributes
         return _rebuilt(
-            base,
+            registry,
             dimensions=dimensions,
             properties=properties,
-            attributes=custom.attributes | dict(base.attributes),
+            attributes=attributes,
             meta={
                 "format": "pypsa-parquet",
                 "attributes": _collect_network_attributes(self.n),
-                _CUSTOM: {
-                    ctype: sorted(columns)
-                    for ctype, columns in custom.columns.items()
-                    if _dim_of(ctype) == ENTITY
-                },
                 "meta": self.n.meta,
                 "crs": self.n.crs.to_string(),
             },
         )
+
+    @cached_property
+    def schema(self) -> RecordSchema:
+        """`_layout` with the declared custom columns, its `meta` listing the custom columns each component type carries.
+
+        Read first by `store.commit`, after which `declare` refuses.
+
+        Raises
+        ------
+        ValueError
+            With `raise_on_unknown`, if the network has an undeclared custom
+            column that the schema has no place for.
+
+        Warns
+        -----
+        UserWarning
+            Without `raise_on_unknown`, if it has one, which the layer leaves out.
+
+        Notes
+        -----
+        - [the schema](https://energy-models.github.io/datarecord/reference/schema/)
+        - [custom columns](https://energy-models.github.io/datarecord/reference/tools/#custom-columns)
+        """
+        folded = self._folded()
+        unknown = self._undeclared(folded)
+        if unknown:
+            msg = (
+                f"the network's columns {unknown} are declared neither by PyPSA nor "
+                "by the record, so the layer leaves them out; declare each on the "
+                f"source before the commit, such as `source.declare({unknown})` "
+                "(https://energy-models.github.io/datarecord/reference/tools/#custom-columns)"
+            )
+            if self.raise_on_unknown:
+                raise ValueError(msg)
+            warnings.warn(msg, stacklevel=2)
+        return _rebuilt(folded, meta={**folded.meta, _CUSTOM: self._claimed(folded)})
+
+    def _folded(self) -> RecordSchema:
+        """`_layout` with each declaration so far (`declaring`)."""
+        schema = self._layout
+        for name, spec in self._declared.items():
+            schema = declaring(schema, name, spec, f"`declare({name!r}, ...)`")
+        return schema
+
+    def _undeclared(self, schema: RecordSchema) -> list[str]:
+        """The custom columns `schema` has no place for (`_writes`), each named as `declare` would take it: dotted where only a property can hold it (`_property_only`) or, in a layer writing properties, it is static text."""
+        names = set()
+        for ctype, columns in self._custom.items():
+            c = self.n.c[ctype]
+            for name in columns:
+                if _writes(schema, ctype, name):
+                    continue
+                dotted = self._DECLARES_PROPERTIES and (
+                    _property_only(self._custom, name)
+                    or (
+                        name in c.static.columns
+                        and name not in _custom_series_names(c)
+                        and _column_dtype(self._own(c)[name]) == "str"
+                    )
+                )
+                names.add(f"{_dim_of(ctype)}.{name}" if dotted else name)
+        return sorted(names)
+
+    def _claimed(self, schema: RecordSchema) -> dict[str, list[str]]:
+        """Each component type with the custom columns of its own that `schema` has a place for, beside those `_layout`'s `meta` lists, which `_taken` keeps to it."""
+        claimed = {
+            ctype: set(names)
+            for ctype, names in (schema.meta.get(_CUSTOM) or {}).items()
+        }
+        for ctype, names in self._custom.items():
+            if _dim_of(ctype) == ENTITY:
+                written = {name for name in names if _writes(schema, ctype, name)}
+                claimed[ctype] = claimed.get(ctype, set()) | written
+        return {ctype: sorted(names) for ctype, names in claimed.items() if names}
+
+    def declare(
+        self,
+        names: str | Iterable[str],
+        spec: PropertySpec | AttributeSpec | Mapping[str, Any] | None = None,
+    ) -> None:
+        """Declare custom columns of the network the layer writes, as `PyPSASource.declare` does."""
+        self._declared.update(self._staged(names, spec))
+
+    def _staged(
+        self,
+        names: str | Iterable[str],
+        spec: PropertySpec | AttributeSpec | Mapping[str, Any] | None,
+    ) -> dict[str, PropertySpec | AttributeSpec]:
+        """The specs `declare` adds for `names`, checked, with nothing declared yet."""
+        listed = [names] if isinstance(names, str) else list(names)
+        if "schema" in self.__dict__:
+            msg = (
+                f"`declare({listed!r}, ...)` comes after the source was read; "
+                "declare each name before `store.commit`, `ws.write` or the first "
+                "read of `schema`, `attributes` or `properties` "
+                "(https://energy-models.github.io/datarecord/reference/tools/#custom-columns)"
+            )
+            raise ValueError(msg)
+        schema = self._folded()
+        staged: dict[str, PropertySpec | AttributeSpec] = {}
+        for name in listed:
+            call = f"`declare({name!r}, ...)`"
+            if name in self._declared or name in staged:
+                msg = f"{call} declares {name!r} a second time on this source; declare each name once"
+                raise ValueError(msg)
+            subject, dot, column = name.partition(".")
+            declared = self._resolved(name, spec, schema, call)
+            schema = declaring(schema, name, declared, call)
+            if dot:
+                values = self._custom_property(name)[column]
+                self._refuse_unknown_labels(
+                    name, schema.properties[subject][column], values
+                )
+            staged[name] = declared
+        return staged
+
+    def _resolved(
+        self,
+        name: str,
+        spec: PropertySpec | AttributeSpec | Mapping[str, Any] | None,
+        schema: RecordSchema,
+        call: str,
+    ) -> PropertySpec | AttributeSpec:
+        """The spec `declare` takes for `name`, a mapping `spec` laid over the one inferred and validated as the kind `name` gives."""
+        subject, dot, column = name.partition(".")
+        if isinstance(spec, Mapping):
+            inferred = self._resolved(name, None, schema, call)
+            kind = PropertySpec if dot else AttributeSpec
+            spec = kind.model_validate({**inferred.model_dump(), **spec})
+        if dot:
+            return self._property_declared(subject, column, spec, schema, call)
+        return self._attribute_declared(name, spec, schema, call)
+
+    def _property_declared(
+        self,
+        subject: str,
+        column: str,
+        spec: PropertySpec | AttributeSpec | None,
+        schema: RecordSchema,
+        call: str,
+    ) -> PropertySpec | AttributeSpec:
+        """The spec `declare` takes for the custom property `subject.column`: `spec`, else `schema`'s, else one inferred from its values.
+
+        Raises
+        ------
+        KeyError
+            If no type of `subject` carries a custom column `column`.
+        ValueError
+            If the layer writes no property, a type of `subject` carries
+            `column` as a series, or two carry it with two dtypes.
+        """
+        if not self._DECLARES_PROPERTIES:
+            msg = (
+                f"{call} declares a property, which a results layer does not "
+                f"write; declare {column!r} as an attribute"
+            )
+            raise ValueError(msg)
+        ctypes = self._carriers(column, subject)
+        if not ctypes:
+            msg = (
+                f"{call} names no custom column of a type of `{subject}`; the "
+                f"network's custom columns are {self._undeclared(_registry().schema)}"
+            )
+            raise KeyError(msg)
+        if any(column in _custom_series_names(self.n.c[ctype]) for ctype in ctypes):
+            msg = (
+                f"{call} declares a series as a property, which holds one value "
+                f"per label; declare {column!r} as an attribute"
+            )
+            raise ValueError(msg)
+        by_type = {
+            ctype: _column_dtype(self._own(self.n.c[ctype])[column]) for ctype in ctypes
+        }
+        if len(set(by_type.values())) > 1:
+            msg = (
+                f"The custom column `{column}` is a property of `{subject}` with "
+                f"one dtype, but its types carry it as {by_type}"
+            )
+            raise ValueError(msg)
+        held = schema.properties.get(subject, {}).get(column)
+        if spec is not None:
+            return spec
+        if held is not None:
+            return held
+        (dtype,) = set(by_type.values())
+        if dtype == "str" and column in schema.dimensions:
+            return PropertySpec(one_of=column)
+        return PropertySpec(dtype=dtype)
+
+    def _attribute_declared(
+        self,
+        name: str,
+        spec: PropertySpec | AttributeSpec | None,
+        schema: RecordSchema,
+        call: str,
+    ) -> PropertySpec | AttributeSpec:
+        """The spec `declare` takes for the custom attribute `name`: `spec`, else `schema`'s widened by the column's dimensions, else one inferred from its values.
+
+        The column's dimensions are those of its type's (`_static_dims`),
+        `snapshot` for a series, and the dimensions PyPSA holds that `base`
+        squeezes.
+
+        Raises
+        ------
+        KeyError
+            If no type carries a custom column `name`.
+        ValueError
+            If only a property can hold it (`_property_only`), a series of it is
+            text, its types carry it with two dtypes, or `spec` lacks one of the
+            column's dimensions.
+        """
+        ctypes = self._carriers(name)
+        if not ctypes:
+            msg = (
+                f"{call} names no custom column of the network; its custom "
+                f"columns are {self._undeclared(_registry().schema)}"
+            )
+            raise KeyError(msg)
+        if _property_only(self._custom, name):
+            dotted = sorted({f"{_dim_of(ctype)}.{name}" for ctype in ctypes})
+            msg = (
+                f"{call} declares an attribute, but only a property can hold the "
+                f"column of {ctypes}; declare {dotted} instead"
+            )
+            raise ValueError(msg)
+        static = {
+            ctype: _column_dtype(self._own(self.n.c[ctype])[name])
+            for ctype in ctypes
+            if name in self.n.c[ctype].static.columns
+        }
+        series = {
+            ctype: _column_dtype(self.n.c[ctype].dynamic[name].to_numpy().ravel())
+            for ctype in ctypes
+            if name in _custom_series_names(self.n.c[ctype])
+        }
+        if "str" in series.values():
+            msg = (
+                f"{call} declares a series of text, which a record holds as "
+                "numbers alone; convert it to numbers or declare a static column"
+            )
+            raise ValueError(msg)
+        dtypes = {*static.values(), *series.values()}
+        if len(dtypes) > 1:
+            msg = (
+                f"{call} declares one attribute, but its types carry it as "
+                f"{static} and as series {series}; give each one dtype"
+            )
+            raise ValueError(msg)
+        (dim,) = {_dim_of(ctype) for ctype in ctypes}
+        squeezed = _squeezed(self.base) if self.base is not None else frozenset()
+        dims = _static_dims(name, dim) | (squeezed & _HELD)
+        dims |= {SNAPSHOT} if series else set()
+        held = schema.attributes.get(name)
+        if spec is None:
+            if held is not None:
+                return held.model_copy(update={"dims": held.dims | dims})
+            (dtype,) = dtypes
+            return AttributeSpec(dtype=dtype, dims=dims)
+        if isinstance(spec, AttributeSpec) and not dims <= spec.dims:
+            msg = (
+                f"{call} gives dimensions {sorted(spec.dims)}, but the column is over "
+                f"{sorted(dims)}; declare the attribute over {sorted(dims)} at least"
+            )
+            raise ValueError(msg)
+        return spec
 
     @cached_property
     def _snapshots(self) -> pd.DataFrame:
@@ -2807,7 +3182,7 @@ class _NetworkSource:
         positions = np.arange(1, len(self._snapshots) + 1)
         rel = self.con.from_df(self._snapshots.assign(_pos=positions))
         return cast_declared(
-            self.schema, rel.project(self._snapshot_column, col("_pos")), SNAPSHOT
+            self._layout, rel.project(self._snapshot_column, col("_pos")), SNAPSHOT
         )
 
     @cached_property
@@ -2820,9 +3195,9 @@ class _NetworkSource:
     @cached_property
     def _snapshot_column(self) -> Expression:
         """The one `snapshot` column the schema declares, over the columns of `_snapshots`."""
-        if SNAPSHOT not in self.schema.multi_dimensions:
+        if SNAPSHOT not in self._layout.multi_dimensions:
             return col(SNAPSHOT)
-        return packed(self.schema, SNAPSHOT, self._snapshots.columns, {}).alias(
+        return packed(self._layout, SNAPSHOT, self._snapshots.columns, {}).alias(
             SNAPSHOT
         )
 
@@ -2885,7 +3260,7 @@ class _NetworkSource:
             if dim == SNAPSHOT:
                 return self._snapshot_rel
             frame = self._entity_frame if dim == ENTITY else self._axes[dim]
-            return cast_declared(self.schema, self.con.from_df(frame[[dim]]), dim)
+            return cast_declared(self._layout, self.con.from_df(frame[[dim]]), dim)
 
         return LazyRelations((*present, ENTITY, CONNECTION), axis)
 
@@ -2942,7 +3317,7 @@ class _NetworkSource:
         """`_connections` as the `connection` axis, `connection.bus` beside it."""
         flat = self.con.from_df(self._connections)
         return flat.project(
-            packed(self.schema, CONNECTION, flat.columns, {}).alias(CONNECTION),
+            packed(self._layout, CONNECTION, flat.columns, {}).alias(CONNECTION),
             star(exclude=[ENTITY, PORT]),
         )
 
@@ -2993,7 +3368,11 @@ class _NetworkSource:
         if varying:
             parts.append(self._melt_dynamic(c, attr, held=held))
             excluded = c.dynamic[attr].columns
-        static_backed = attr in c.defaults.index and bool(c.defaults.at[attr, "static"])
+        static_backed = (
+            bool(c.defaults.at[attr, "static"])
+            if attr in c.defaults.index
+            else attr in c.static.columns
+        )
         if not varying or static_backed:
             parts.append(
                 self._scalar_rel(
@@ -3143,7 +3522,7 @@ class _NetworkSource:
             static = self._changing(held, _dim_of(c.name), static, undeclared.index)
         if static.empty:
             return None
-        snapshot = self.schema.duck_type(self.schema.dimensions[SNAPSHOT])
+        snapshot = self._layout.duck_type(self._layout.dimensions[SNAPSHOT])
         return self.con.from_df(static).project(
             col(ENTITY),
             lit(None).cast(snapshot).alias(SNAPSHOT),
@@ -3318,14 +3697,25 @@ class _NetworkSource:
             if subject == CONNECTION:
                 rel = self._connection_frame
             elif subject == ENTITY:
-                rel = self.con.from_df(self._entity_frame)
+                rel = self.con.from_df(self._with_declared(self._entity_frame, ENTITY))
             else:
-                rel = self.con.from_df(self._axes[subject])
+                rel = self.con.from_df(
+                    self._with_declared(self._axes[subject], subject)
+                )
             declared = {subject, *self.schema.properties[subject]}
             kept = rel.project(*(col(c) for c in rel.columns if c in declared))
             return cast_declared(self.schema, kept, subject)
 
         return LazyRelations(subjects, frame)
+
+    def _with_declared(self, frame: pd.DataFrame, dim: str) -> pd.DataFrame:
+        """`frame`, labels of `dim` in order, with the custom properties of `dim` declared on the source (`_custom_property`)."""
+        declared = [
+            self._custom_property(name)
+            for name in self._declared
+            if name.partition(".")[0] == dim and name.partition(".")[2] not in frame
+        ]
+        return reduce(lambda f, d: f.merge(d, on=dim, how="left"), declared, frame)
 
     def flags(self, **categories: str | Sequence[str]) -> dict[str, Flags]:
         """The flags of this network's rows read as one layer, as a record written from it answers.
@@ -3343,18 +3733,24 @@ class _NetworkSource:
     # -- key sets -----------------------------------------------------------
 
     def _record_attributes(self, c: pypsa.Components) -> list[str]:
-        """`c`'s inputs that are no property, per-port ones as their stem, its custom columns placed as attributes among them.
+        """`c`'s inputs that are no property, per-port ones as their stem, its custom columns the schema declares as attributes over its dimension among them.
 
         Notes
         -----
         - [ports](https://energy-models.github.io/datarecord/reference/tools/#ports)
+        - [custom columns](https://energy-models.github.io/datarecord/reference/tools/#custom-columns)
         """
         defaults = c.defaults
-        placed = self.schema.properties[_dim_of(c.name)]
+        dim = _dim_of(c.name)
+        placed = self.schema.properties[dim]
         skipped = {"name", *_output_attributes(c), *placed}
         per_port = _port_stems(c)
         stems: list[str] = []
-        custom = [name for name in _custom_names(c) if name not in placed]
+        custom = [
+            name
+            for name in self._custom.get(c.name, ())
+            if name not in placed and _writes(self.schema, c.name, name)
+        ]
         for attr in [*defaults.index, *custom]:
             if attr in skipped:
                 continue
@@ -3420,7 +3816,7 @@ class _NetworkSource:
             .project(
                 *(col(name) for name in rel.columns if name != ENTITY),
                 *tags,
-                packed(self.schema, CONNECTION, [ENTITY], {PORT: port}).alias(
+                packed(self._layout, CONNECTION, [ENTITY], {PORT: port}).alias(
                     CONNECTION
                 ),
             )
@@ -3444,7 +3840,9 @@ class _NetworkSource:
                 if stem == attribute
             }
             if not ports and (
-                attribute in c.defaults.index or attribute in c.static.columns
+                attribute in c.defaults.index
+                or attribute in c.static.columns
+                or attribute in c.dynamic
             ):
                 ports = {attribute: None}
             rels += [
@@ -3456,7 +3854,7 @@ class _NetworkSource:
         columns = list(self.schema.long_columns_for(attribute))
         rel = _union_all(rels)
         if rel is not None:
-            return rel.select(*map(col, columns))
+            return rel.select(*self._padded(columns, rel.columns))
         return empty_relation(
             self.con,
             **{c: self.schema.column_type(c) or sqltypes.VARCHAR for c in columns},
@@ -3479,16 +3877,19 @@ class _NetworkSource:
         if rel is None:
             return None
         held = _registry().schema.long_columns_for(attribute)
-        return rel.select(*map(col, held)).select(
-            *self._as_declared(attribute, self.schema.long_columns_for(attribute))
-        )
+        columns = self._layout.long_columns_for(attribute)
+        return rel.select(*map(col, held)).select(*self._padded(columns, held))
 
-    def _as_declared(self, attribute: str, columns: Iterable[str]) -> list[Expression]:
-        """`columns` of `attribute`'s rows, each PyPSA's schema lacks NULL: the network's value at every label."""
-        held = _registry().schema.long_columns_for(attribute)
+    def _padded(self, columns: Iterable[str], held: Container[str]) -> list[Expression]:
+        """`columns`, each dimension's that `held` lacks a typed NULL, which reads as every label.
+
+        Notes
+        -----
+        - [the broadcast rule](https://energy-models.github.io/datarecord/reference/data-model/#the-broadcast-rule)
+        """
 
         def everywhere(dim: str) -> Expression:
-            declared = self.schema.duck_type(self.schema.dimensions[dim])
+            declared = self._layout.duck_type(self._layout.dimensions[dim])
             return lit(None).cast(declared).alias(dim)
 
         return [col(c) if c in held else everywhere(c) for c in columns]
@@ -3519,10 +3920,11 @@ class _ResultsSource(_NetworkSource):
     period: Any = None
 
     _LEAVES_OUT_REPEATS: ClassVar[bool] = False
+    _DECLARES_PROPERTIES: ClassVar[bool] = False
 
     @cached_property
-    def schema(self) -> RecordSchema:
-        """The schema of the record `base` selects from: a results layer declares nothing the record does not."""
+    def _layout(self) -> RecordSchema:
+        """The schema of the record `base` selects from: a results layer declares nothing the record does not but its declared custom results."""
         return _root(self.base).schema
 
     @cached_property
@@ -3570,13 +3972,15 @@ class _ResultsSource(_NetworkSource):
         return pd.DataFrame({PERIOD: self._periods[0], TIMESTEP: snapshots})
 
     def check(self) -> None:
-        """Refuse a network holding a snapshot, bus, global constraint or entity `base` lacks, or first-stage results of fewer scenarios than the record, at the call rather than the write.
+        """Refuse a network holding a snapshot, bus, global constraint or entity `base` lacks, an unplaceable custom column, or first-stage results of fewer scenarios than the record, at the call rather than the write.
 
         Raises
         ------
         ValueError
-            If it holds one.
+            If it holds one, or a custom column no property or attribute can
+            hold (`_refuse_unplaceable`).
         """
+        _refuse_unplaceable(self.n)
         self._refuse_first_stage()
         snapshots = _lacking(
             self._snapshot_rel, self.base.dimensions[SNAPSHOT], SNAPSHOT
@@ -3613,8 +4017,15 @@ class _ResultsSource(_NetworkSource):
         held = len(self.n.scenarios) if self.n.has_scenarios else 1
         if len(scenarios) <= held:
             return
-        attributes = self.schema.attributes
-        first = sorted(a for a in self._restated if SCENARIO not in attributes[a].dims)
+        attributes = self._layout.attributes
+        restated = self._result_rels.keys() | (
+            self._outputs & set(self.base.attributes)
+        )
+        first = sorted(
+            a
+            for a in restated - self._left_to_base
+            if SCENARIO not in attributes[a].dims
+        )
         if first:
             msg = (
                 f"The network holds {held} of the record's scenarios {scenarios}, "
@@ -3642,7 +4053,7 @@ class _ResultsSource(_NetworkSource):
             for name in _live(c, self._periods)
         ]
         frame = pd.DataFrame({ENTITY: pd.Series(names, dtype=object)})
-        return cast_declared(self.schema, self.con.from_df(frame))
+        return cast_declared(self._layout, self.con.from_df(frame))
 
     @cached_property
     def _holds(self) -> dict[str, DuckDBPyRelation]:
@@ -3655,7 +4066,7 @@ class _ResultsSource(_NetworkSource):
         if self.n.has_scenarios:
             frames[SCENARIO] = self.n.scenarios.to_frame(index=False)
         labels = {
-            d: cast_declared(self.schema, self.con.from_df(f))
+            d: cast_declared(self._layout, self.con.from_df(f))
             for d, f in frames.items()
         }
         return {**labels, CONNECTION: self._connection_frame.project(col(CONNECTION))}
@@ -3693,12 +4104,12 @@ class _ResultsSource(_NetworkSource):
         held = {BUS: self._labels("Bus")[BUS], ENTITY: self._entity_frame[ENTITY]}
         if all(set(_axis_labels(root, d)) <= set(labels) for d, labels in held.items()):
             return frozenset()
-        return _sub_network_results(self.schema)
+        return _sub_network_results(self._layout)
 
     def _sub_network_rel(self) -> DuckDBPyRelation:
         """`_sub_networks` with its columns typed as the schema declares them, not as an empty frame infers them."""
         rel = self.con.from_df(self._sub_networks)
-        return cast_declared(self.schema, rel, SUB_NETWORK)
+        return cast_declared(self._layout, rel, SUB_NETWORK)
 
     def _dead_sub_networks(self) -> DuckDBPyRelation | None:
         """The record's SubNetworks this solve does not number, aliased `d`; `None` where it has no axis."""
@@ -3719,6 +4130,19 @@ class _ResultsSource(_NetworkSource):
         return LazyRelations(tuple(results), results.__getitem__)
 
     @cached_property
+    def _outputs(self) -> frozenset[str]:
+        """The names of PyPSA's results this layer restates `base`'s rows of, but those `_left_to_base`."""
+        registry = _registry()
+        return (
+            frozenset(registry.schema.attributes.keys() - registry.inputs)
+            - self._left_to_base
+        )
+
+    def _declared_rel(self, name: str) -> DuckDBPyRelation:
+        """The declared custom result `name`'s rows across the types carrying it, every one kept."""
+        return self._long_frame(name, self._carriers(name))
+
+    @cached_property
     def _restated(self) -> dict[str, DuckDBPyRelation]:
         """This solve's results but those `_left_to_base`, then each row of `base`'s at labels it holds (`_holds`) it leaves out as NULL, but those of a SubNetwork it drops, and `base`'s series settled at `_elsewhere`.
 
@@ -3726,12 +4150,16 @@ class _ResultsSource(_NetworkSource):
         and every row is at the labels `base` squeezes (`_lifted`).
         """
         kept = self._left_to_base
+        results = {
+            **self._result_rels,
+            **{name: self._declared_rel(name) for name in self._declared},
+        }
         written = {
             a: self._live_only(a, self._lifted(a, r))
-            for a, r in self._result_rels.items()
+            for a, r in results.items()
             if a not in kept
         }
-        outputs = _registry().schema.attributes.keys() - _registry().inputs - kept
+        outputs = self._outputs | (self._declared.keys() - kept)
         dead = self._dead_sub_networks()
         restated = dict(written)
         for attr in sorted(outputs & set(self.base.attributes)):
@@ -3765,25 +4193,28 @@ class _ResultsSource(_NetworkSource):
         return restated
 
     def _lifted(self, attr: str, rows: DuckDBPyRelation) -> DuckDBPyRelation:
-        """The network's `rows` of `attr` at the labels `base` squeezes of PyPSA's dimensions, such as `scenario`, rather than NULL there.
+        """The network's `rows` of `attr` at the labels `base` squeezes of PyPSA's dimensions (`_HELD`), such as `scenario`, rather than NULL there.
 
-        A dimension of the record's own stays NULL (`_as_declared`), as a member's
-        rows are, which `_StackedSource.of` labels where they differ.
+        A dimension of the record's own stays NULL (`_padded`), as a member's
+        rows are, which `_StackedSource` labels where they differ.
         """
         if not isinstance(self.base, Selection):
             return rows
-        columns = self.base.schema.long_columns_for(attr)
-        lifted = self.base.lift(attr, rows.select(*map(col, columns)))
-        return lifted.select(
-            *self._as_declared(attr, self.schema.long_columns_for(attr))
-        )
+        squeezed = _squeezed(self.base)
+        held = rows.select(*(col(c) for c in rows.columns if c not in squeezed))
+        return self._at_squeezed(attr, held)
 
     def _base_rows(self, attr: str) -> DuckDBPyRelation:
         """`base`'s rows of `attr`, as `_lifted` puts the network's."""
-        rows = self.base.attributes[attr]
+        return self._at_squeezed(attr, self.base.attributes[attr])
+
+    def _at_squeezed(self, attr: str, rows: DuckDBPyRelation) -> DuckDBPyRelation:
+        """`rows` of `attr` over `base`, lifted at the labels it squeezes of PyPSA's dimensions, as the schema declares `attr`."""
+        dims = [d for d in self.schema.dimensions_of(attr) if d in _HELD]
         if isinstance(self.base, Selection):
-            rows = self.base.lift(attr, rows)
-        return rows.select(*self._as_declared(attr, self.schema.long_columns_for(attr)))
+            rows = self.base.lift_over(dims, rows)
+        columns = self.schema.long_columns_for(attr)
+        return rows.select(*self._padded(columns, rows.columns))
 
     def _live_only(self, attr: str, rows: DuckDBPyRelation) -> DuckDBPyRelation:
         """`rows` of `attr`, a value over no snapshot only at `_live_entities` or NULL on `entity`."""
@@ -3964,20 +4395,52 @@ def _labelled(
     return reduce(DuckDBPyRelation.union, (at(*item) for item in held.items()))
 
 
+class _Stacked(NamedTuple):
+    """What a `_StackedSource` presents, once its members are read."""
+
+    schema: RecordSchema
+    dimensions: Relations
+    properties: Relations
+    attributes: Relations
+
+
+def _refuse_unlike(schemas: Mapping[Any, RecordSchema], dim: str) -> None:
+    """Refuse members whose `schemas`, by their label of `dim`, declare other dimensions, properties, attributes or custom columns per type.
+
+    Raises
+    ------
+    ValueError
+        If two do.
+    """
+
+    def declared(of: RecordSchema) -> tuple:
+        return of.dimensions, of.properties, of.attributes, of.meta.get(_CUSTOM)
+
+    (first, schema), *rest = schemas.items()
+    for label, other in rest:
+        if declared(other) != declared(schema):
+            msg = (
+                f"The network of {dim} {label!r} declares other dimensions, "
+                f"properties, attributes or custom columns per type than "
+                f"that of {dim} {first!r}"
+            )
+            raise ValueError(msg)
+
+
 @dataclass(frozen=True)
 class _StackedSource:
-    """A `NetworkCollection`'s members, each presented on its own, as one record along a dimension (`of`).
+    """A `NetworkCollection`'s members, each presented on its own, as one record along `dim`, stacked when first read (`_stacked`).
 
     Notes
     -----
     - [a collection](https://energy-models.github.io/datarecord/reference/tools/#a-collection)
     """
 
-    schema: RecordSchema
-    dimensions: Relations
-    properties: Relations
-    attributes: Relations
+    #: Each member's source by its label of `dim`.
+    members: Mapping[Any, _NetworkSource]
+    dim: str
     con: DuckDBPyConnection
+    base: RecordLike | None
 
     @classmethod
     def of(
@@ -3987,7 +4450,61 @@ class _StackedSource:
         con: DuckDBPyConnection,
         base: RecordLike | None,
     ) -> _StackedSource:
-        """`members`, each source by its label of `dim`, as one record over `base`, checked whole.
+        """`members`, each source by its label of `dim`, as one record over `base`, checked as far as no declaration changes.
+
+        Raises
+        ------
+        ValueError
+            If two members declare different dimensions, properties or
+            attributes before their declarations (`_refuse_unlike`), `dim` is one
+            their shapes make, or a member's label is one `base`'s axis of `dim`
+            lacks.
+        """
+        layouts = {label: m._layout for label, m in members.items()}
+        _refuse_unlike(layouts, dim)
+        if _shape_properties(next(iter(layouts.values())), dim):
+            msg = (
+                f"A collection's index names {dim!r}, a dimension the members' shapes "
+                "make: it is `period` or a dimension of its own"
+            )
+            raise ValueError(msg)
+        whole = [] if base is None else _axis_labels(_root(base), dim)
+        lacking = [label for label in members if whole and label not in whole]
+        if lacking:
+            msg = f"The collection has {dim} labels `base` lacks: {lacking}"
+            raise ValueError(msg)
+        return cls(members, dim, con, base)
+
+    def declare(
+        self,
+        names: str | Iterable[str],
+        spec: PropertySpec | AttributeSpec | Mapping[str, Any] | None = None,
+    ) -> None:
+        """Declare custom columns on every member, as `PyPSASource.declare` does, on none where one refuses."""
+        listed = [names] if isinstance(names, str) else list(names)
+        staged = [(m, m._staged(listed, spec)) for m in self.members.values()]
+        for member, specs in staged:
+            member._declared.update(specs)
+
+    @property
+    def schema(self) -> RecordSchema:
+        return self._stacked.schema
+
+    @property
+    def dimensions(self) -> Relations:
+        return self._stacked.dimensions
+
+    @property
+    def properties(self) -> Relations:
+        return self._stacked.properties
+
+    @property
+    def attributes(self) -> Relations:
+        return self._stacked.attributes
+
+    @cached_property
+    def _stacked(self) -> _Stacked:
+        """The members as one record, checked whole.
 
         Their axes and properties are one union (`_axis_union`), checked
         before any attribute. An attribute whose rows differ across the
@@ -4001,38 +4518,17 @@ class _StackedSource:
         Raises
         ------
         ValueError
-            If two members declare different dimensions, properties or attributes,
-            or carry custom columns on different types, `dim` is one their
-            shapes make, a member's label is one `base`'s axis of `dim`
-            lacks, they order the labels they share otherwise
-            (`_ordered_union`), or hold different properties for one label
-            (`_agreed`).
+            If two members declare different dimensions, properties,
+            attributes or custom columns per type (`_refuse_unlike`), they
+            order the labels they share otherwise (`_ordered_union`), or hold
+            different properties for one label (`_agreed`).
         """
-        (first, schema), *rest = ((label, m.schema) for label, m in members.items())
-
-        def declared(of: RecordSchema) -> tuple:
-            return of.dimensions, of.properties, of.attributes, of.meta.get(_CUSTOM)
-
-        for label, other in rest:
-            if declared(other) != declared(schema):
-                msg = (
-                    f"The network of {dim} {label!r} declares other dimensions, "
-                    f"properties, attributes or custom columns per type than "
-                    f"that of {dim} {first!r}"
-                )
-                raise ValueError(msg)
-        if _shape_properties(schema, dim):
-            msg = (
-                f"A collection's index names {dim!r}, a dimension the members' shapes "
-                "make: it is `period` or a dimension of its own"
-            )
-            raise ValueError(msg)
+        members, dim, con = self.members, self.dim, self.con
+        schemas = {label: m.schema for label, m in members.items()}
+        _refuse_unlike(schemas, dim)
+        schema = next(iter(schemas.values()))
         labels = list(members)
-        whole = [] if base is None else _axis_labels(_root(base), dim)
-        lacking = [label for label in labels if whole and label not in whole]
-        if lacking:
-            msg = f"The collection has {dim} labels `base` lacks: {lacking}"
-            raise ValueError(msg)
+        whole = [] if self.base is None else _axis_labels(_root(self.base), dim)
         apart = len(labels) < len(whole)
         left = _sub_network_results(schema) if apart else frozenset()
         held_dims = {label: m.dimensions for label, m in members.items()}
@@ -4064,7 +4560,7 @@ class _StackedSource:
             else next(iter(held[attr].values()))
             for attr in names
         }
-        return cls(schema, dims, properties, rows, con)
+        return _Stacked(schema, dims, properties, rows)
 
     def flags(self, **categories: str | Sequence[str]) -> dict[str, Flags]:
         """The flags of these rows read as one layer, as a record written from them answers.
@@ -4352,8 +4848,9 @@ class PyPSACollectionTool(Tool):
         *,
         results_only: bool = False,
         base: RecordLike | None = None,
-    ) -> RecordLike:
-        """Present a `NetworkCollection` as the one `Record` `write_layer` persists, checked whole before this returns.
+        raise_on_unknown: bool = False,
+    ) -> PyPSASource:
+        """Present a `NetworkCollection` as the one `Record` `write_layer` persists, checked before this returns.
 
         The collection is over the dimension its one index level names. Over
         `period` it is a myopic run, written as the one multi-period network
@@ -4363,7 +4860,13 @@ class PyPSACollectionTool(Tool):
         values differ across the members is over the dimension, one they agree on
         written once. Over a `base` holding labels of the dimension the collection
         lacks, every result is at each member's label, and the dimension's axis and
-        the SubNetworks are left to `base`.
+        the SubNetworks are left to `base`. `PyPSASource.declare` declares a
+        custom column on every member.
+
+        Parameters
+        ----------
+        raise_on_unknown
+            As `PyPSATool.to_datarecord` takes it, for every member.
 
         Raises
         ------
@@ -4376,14 +4879,21 @@ class PyPSACollectionTool(Tool):
             period than its label, or two hold different static values for
             one entity active in both. If members differ where they must
             agree: snapshots, components, schemas, custom columns per type,
-            axis order or properties. If a label is one `base`'s axis of the
-            dimension lacks, or as `PyPSATool.to_datarecord` refuses a member.
+            axis order or properties, the schemas and properties at the first
+            read of them. If a label is one `base`'s axis of the dimension
+            lacks, or as `PyPSATool.to_datarecord` refuses a member.
         UnsupportedRecordError
             If two component types share a name.
+
+        Warns
+        -----
+        UserWarning
+            As `PyPSATool.to_datarecord` warns, once per member.
 
         Notes
         -----
         - [a collection](https://energy-models.github.io/datarecord/reference/tools/#a-collection)
+        - [custom columns](https://energy-models.github.io/datarecord/reference/tools/#custom-columns)
         - [writing results](https://energy-models.github.io/datarecord/reference/tools/#writing-results)
         """
         _require_base(results_only, base)
@@ -4398,12 +4908,16 @@ class PyPSACollectionTool(Tool):
         if dim == PERIOD:
             merged = _over_periods(members, results_only, con)
             return self.network.to_datarecord(
-                merged, con, results_only=results_only, base=base
+                merged,
+                con,
+                results_only=results_only,
+                base=base,
+                raise_on_unknown=raise_on_unknown,
             )
         _alike(members, dim)
         sources = {
             label: self.network._source(
-                m, con, _member_base(base, dim, label), results_only
+                m, con, _member_base(base, dim, label), results_only, raise_on_unknown
             )
             for label, m in members.items()
         }

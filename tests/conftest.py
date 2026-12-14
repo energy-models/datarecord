@@ -90,10 +90,11 @@ def ac_dc_root(tmp_path_factory, ac_dc):
 
     Its store is shared, so a test only ever reads it or commits a child of it.
     """
-    from tests.fixtures import export_network
+    from tests.fixtures import AC_DC_DECLARED, export_network
 
     ws = Workspace()
-    revision = export_network(ac_dc, ws.store(str(tmp_path_factory.mktemp("ac_dc"))))
+    store = ws.store(str(tmp_path_factory.mktemp("ac_dc")))
+    revision = export_network(ac_dc, store, AC_DC_DECLARED)
     revision.materialise()
     yield revision
     ws.close()

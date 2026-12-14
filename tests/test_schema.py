@@ -20,7 +20,7 @@ from duckdb import sqltypes
 from duckdb.sqltypes import DuckDBPyType
 from pydantic import ValidationError
 
-from datarecord.schema.schema import Schema, flag_type
+from datarecord.schema.schema import Schema, declaring, flag_type
 from datarecord.schema.specs import AttributeSpec, Dimension, PropertySpec
 from tests.fixtures import schema as pypsa_schema
 
@@ -824,6 +824,45 @@ def test_an_incompatible_change(old, new, reason):
     """
     reasons = new.compatible_with(old)
     assert any(reason in r for r in reasons), reasons
+
+
+@pytest.mark.parametrize(
+    ("name", "spec"),
+    [
+        ("bus.country", PropertySpec(dtype="str")),
+        ("p_shed", AttributeSpec(dtype="float", dims={"bus"})),
+        ("p_nom", AttributeSpec(dtype="float", dims={"entity", "scenario"}, unit="MW")),
+    ],
+    ids=["property", "attribute", "widened"],
+)
+def test_declaring_widens_the_schema(name, spec):
+    """A new name is added and a known one widened, compatibly; declaring it again changes nothing.
+
+    Notes
+    -----
+    - [compatibility](https://energy-models.github.io/datarecord/reference/schema/#compatibility)
+    """
+    wider = declaring(_schema(), name, spec, "`declare`")
+    assert wider.compatible_with(_schema()) == []
+    assert declaring(wider, name, spec, "`declare`") is wider, (
+        "an equal spec is a no-op"
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "spec", "match"),
+    [
+        ("entity.p_nom", AttributeSpec(dtype="float"), "AttributeSpec for a dotted"),
+        ("p_nom", PropertySpec(dtype="float"), "PropertySpec for a plain"),
+        ("bus", AttributeSpec(dtype="str", dims={"entity"}), "keeps its kind"),
+        ("p_nom", AttributeSpec(dtype="int", dims={"entity"}), "float -> int"),
+        ("p_shed", AttributeSpec(dtype="float", dims={"region"}), "undeclared"),
+    ],
+    ids=["dotted-attribute", "plain-property", "kind", "dtype", "invalid"],
+)
+def test_declaring_refuses(name, spec, match):
+    with pytest.raises(ValueError, match=match):
+        declaring(_schema(), name, spec, "`declare`")
 
 
 # -- unit and description (https://energy-models.github.io/datarecord/reference/schema/#unit-and-description) ---------------------------------------------

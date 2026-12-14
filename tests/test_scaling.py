@@ -21,6 +21,22 @@ from tests.fixtures import export_network
 
 pytestmark = pytest.mark.slow
 
+#: The custom columns of `carbon_management`, as `declare` takes them.
+CARBON_DECLARED = (
+    "bus.country",
+    "carrier.group",
+    "carrier.group_color",
+    "entity.geometry",
+    "entity.tags",
+    "entity.unit",
+    "i_nom",
+    "length_original",
+    "reversed",
+    "under_construction",
+    "underground",
+    "underwater_fraction",
+)
+
 
 @pytest.fixture(scope="module")
 def carbon():
@@ -42,7 +58,7 @@ def carbon():
 
 def test_to_model_peaks_near_one_component_type(store, carbon):
     """Peak memory stays near the largest single type, not the whole network."""
-    revision = export_network(carbon, store)
+    revision = export_network(carbon, store, CARBON_DECLARED)
 
     tracemalloc.start()
     n = PyPSA.build(revision.record)

@@ -148,8 +148,20 @@ class Selection:
         -----
         - [lifting rows back](https://energy-models.github.io/datarecord/reference/selecting/#lift)
         """
+        return self.lift_over(self.base.schema.dimensions_of(attribute), rel)
+
+    def lift_over(self, dims: Iterable[str], rel: DuckDBPyRelation) -> DuckDBPyRelation:
+        """`rel`, rows over this view of an attribute over `dims` in the base, with the squeezed labels put back.
+
+        As `lift`, for an attribute the base need not declare, such as a tool's
+        new result.
+
+        Notes
+        -----
+        - [lifting rows back](https://energy-models.github.io/datarecord/reference/selecting/#lift)
+        """
         base = self.base.schema
-        dims = base.dimensions_of(attribute)
+        dims = tuple(dims)
         changed = [
             c
             for c in dims

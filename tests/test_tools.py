@@ -9,6 +9,7 @@ Notes
 - [consuming a record](https://energy-models.github.io/datarecord/reference/tools/)
 """
 
+import re
 import shutil
 from dataclasses import replace
 from pathlib import Path
@@ -23,7 +24,7 @@ import pytest
 from duckdb import DuckDBPyRelation
 
 from datarecord import Revision, Workspace
-from datarecord.schema.specs import Dimension, PropertySpec
+from datarecord.schema.specs import AttributeSpec, Dimension, PropertySpec
 from datarecord.tools.base import Schema, UnsupportedRecordError
 from datarecord.tools.pypsa import (
     CTYPE,
@@ -34,10 +35,12 @@ from datarecord.tools.pypsa import (
     _weightings,
 )
 from tests.fixtures import (
+    AC_DC_DECLARED,
     HandBuilt,
     empty_child,
     empty_root,
     export_network,
+    network_source,
     schema,
     scratch_tables,
     unpacked,
@@ -51,7 +54,8 @@ from tests.test_roundtrip import assert_networks_equal
 def single_revision(tmp_path_factory, ac_dc):
     """`ac_dc` exported once for the module, for tests that only read it."""
     workspace = Workspace()
-    yield export_network(ac_dc, workspace.store(str(tmp_path_factory.mktemp("ac_dc"))))
+    store = workspace.store(str(tmp_path_factory.mktemp("ac_dc")))
+    yield export_network(ac_dc, store, AC_DC_DECLARED)
     workspace.close()
 
 
@@ -299,6 +303,26 @@ def _with_bus_column(n, name: str, value) -> None:
     n.c.Bus.static[name] = value
 
 
+def _custom(n, ctype: str, name: str, value, series: bool = False) -> None:
+    """Set the custom column `name` of every `ctype` to `value`, as a series at every snapshot where `series`."""
+    c = n.c[ctype]
+    if series:
+        c.dynamic[name] = pd.DataFrame(value, index=n.snapshots, columns=c.static.index)
+    else:
+        c.static[name] = value
+
+
+def _custom_source(mode: str, n, root: Revision, **kwargs):
+    """`n` as `mode` presents it: a full export, results over `root`, or a collection of two copies."""
+    con = root.record.con
+    if mode == "collection":
+        collection = _over({"a": n, "b": n.copy()}, "sensitivity")
+        return PyPSACollection.to_datarecord(collection, con, **kwargs)
+    results = mode == "results"
+    base = root.record if results else None
+    return PyPSA.to_datarecord(n, con, results_only=results, base=base, **kwargs)
+
+
 def _shapes(n) -> pd.DataFrame:
     """`n.shapes` keyed by the label each outlines and its `type`, not by name."""
     return n.c.Shape.static.set_index(["component", "idx", "type"]).sort_index()
@@ -368,9 +392,8 @@ def multiperiod(ac_dc, layout):
 def multiperiod_revision(tmp_path_factory, multiperiod):
     """`multiperiod` exported once for the module."""
     workspace = Workspace()
-    yield export_network(
-        multiperiod, workspace.store(str(tmp_path_factory.mktemp("multiperiod")))
-    )
+    store = workspace.store(str(tmp_path_factory.mktemp("multiperiod")))
+    yield export_network(multiperiod, store, AC_DC_DECLARED)
     workspace.close()
 
 
@@ -538,7 +561,10 @@ def _collection(sweep, store, exported, dim, results_only):
     collection = _over(sweep, dim)
     if results_only:
         return _results_over(exported.commit(), collection).record
-    layer = PyPSACollection.to_datarecord(collection, store.workspace.con)
+    layer = PyPSACollection.to_datarecord(
+        collection, store.workspace.con, raise_on_unknown=True
+    )
+    layer.declare(AC_DC_DECLARED)
     return store.commit(layer, parent=None).record
 
 
@@ -606,7 +632,8 @@ def _with_region_shapes(members):
 
 
 def _with_custom_column(members):
-    members["hi"].c.Generator.static["score"] = 1.0
+    members["lo"].c.Generator.static["score"] = 1.0
+    members["hi"].c.Generator.static["score"] = "high"
     return members
 
 
@@ -733,7 +760,9 @@ class TestPyPSA:
         -----
         - [consuming a record](https://energy-models.github.io/datarecord/reference/tools/)
         """
-        got = PyPSA.build(PyPSA.to_datarecord(ac_dc, workspace.con))
+        source = PyPSA.to_datarecord(ac_dc, workspace.con, raise_on_unknown=True)
+        source.declare(AC_DC_DECLARED)
+        got = PyPSA.build(source)
         pd.testing.assert_index_equal(got.snapshots, built.snapshots)
         assert_networks_equal(got, built)
         assert scratch_tables(workspace.con) == set(), (
@@ -1514,23 +1543,34 @@ class TestPyPSA:
         assert_networks_equal(PyPSA.build(record), n)
 
     @pytest.mark.parametrize(
-        ("columns", "kind"),
+        ("columns", "declared", "kind"),
         [
-            ({"Bus": ("country", "DE")}, "property"),
-            ({"Bus": ("nom_max_onwind_2050", 5.0)}, "attribute"),
-            ({"Generator": ("country", "DE")}, "property"),
-            ({"Generator": ("location", "site")}, "property"),
-            ({"Generator": ("e_nom", 5.0)}, "attribute"),
-            ({"Generator": ("v_nom", 1.0)}, "property"),
-            ({"Carrier": ("efficiency", 0.9)}, "property"),
+            ({"Bus": ("country", "DE")}, ["bus.country"], "property"),
+            ({"Bus": ("country", "DE")}, ["country"], "attribute"),
+            (
+                {"Bus": ("nom_max_onwind_2050", 5.0)},
+                ["nom_max_onwind_2050"],
+                "attribute",
+            ),
+            ({"Generator": ("country", "DE")}, ["entity.country"], "property"),
+            ({"Generator": ("location", "site")}, ["entity.location"], "property"),
+            ({"Generator": ("e_nom", 5.0)}, [], "attribute"),
+            ({"Generator": ("v_nom", 1.0)}, ["entity.v_nom"], "property"),
+            ({"Carrier": ("efficiency", 0.9)}, ["carrier.efficiency"], "property"),
             (
                 {"Bus": ("country", "DE"), "Generator": ("country", "DE")},
+                ["bus.country", "entity.country"],
                 "property",
             ),
-            ({"Bus": ("share", 0.5), "Generator": ("share", 0.5)}, "property"),
+            (
+                {"Bus": ("share", 0.5), "Generator": ("share", 0.5)},
+                ["bus.share", "entity.share"],
+                "property",
+            ),
         ],
         ids=[
             "text-bus",
+            "text-bus-as-attribute",
             "number-bus",
             "text-entity",
             "text-entity-named-like-a-bus-property",
@@ -1541,14 +1581,17 @@ class TestPyPSA:
             "number-on-two-dims",
         ],
     )
-    def test_a_custom_column_is_a_property_if_text_or_clashing(
-        self, store, columns, kind
-    ):
-        """A text column describes its label, and a clashing name would be one attribute over two dims.
+    def test_the_name_picks_the_kind(self, store, columns, declared, kind):
+        """A dotted name declares a property of its subject, a plain one an attribute over its type's dim.
 
-        Either is a property of its subject; any other custom column is an
-        attribute over its type's dim. Every case is built back onto the types
-        that carried it alone, a load included to receive nothing.
+        A column the registry declares over its type's dim, such as a
+        Generator's `e_nom`, needs no declaration. Every case is built back
+        onto the types that carried it alone, a load included to receive
+        nothing.
+
+        Notes
+        -----
+        - [custom columns](https://energy-models.github.io/datarecord/reference/tools/#custom-columns)
         """
         n = _north()
         n.add("Carrier", "AC")
@@ -1556,7 +1599,7 @@ class TestPyPSA:
         for ctype, (name, value) in columns.items():
             n.c[ctype].static[name] = value
 
-        record = export_network(n, store).record
+        record = export_network(n, store, declared).record
         for ctype, (name, _) in columns.items():
             dim = {"Bus": "bus", "Carrier": "carrier"}.get(ctype, "entity")
             as_property = name in record.schema.properties[dim]
@@ -1565,28 +1608,25 @@ class TestPyPSA:
                 assert record.schema.attributes[name].dims == {dim, "scenario"}
         assert_networks_equal(PyPSA.build(record), n)
 
-    def test_a_custom_property_carried_with_two_dtypes_is_refused(self, workspace):
-        """One property of `entity` is one dtype, whichever types carry it."""
-        n = _north()
-        n.add("Load", "demand", bus="north")
-        n.c.Generator.static["country"] = "DE"
-        n.c.Load.static["country"] = 1.0
-
-        with pytest.raises(ValueError, match="`country` is a property of `entity`"):
-            PyPSA.to_datarecord(n, workspace.con)
-
-    @pytest.mark.parametrize("name", ["scenario", "period", "entity"])
-    def test_a_custom_column_named_like_a_row_dim_is_refused(self, workspace, name):
-        """A dim of the record's rows names no property or attribute, text or not.
+    @pytest.mark.parametrize(
+        ("name", "results_only"),
+        [("scenario", False), ("period", False), ("entity", False), ("entity", True)],
+    )
+    def test_a_custom_column_named_like_a_row_dim_is_refused(
+        self, store, name, results_only
+    ):
+        """A dim of the record's rows names no property or attribute, text or not, results included.
 
         Notes
         -----
         - [custom columns](https://energy-models.github.io/datarecord/reference/tools/#custom-columns)
         """
         n = _north()
+        base = export_network(n, store).record if results_only else None
         _with_bus_column(n, name, "x")
+        con = store.workspace.con
         with pytest.raises(ValueError, match="are dimensions of a record's rows"):
-            PyPSA.to_datarecord(n, workspace.con)
+            PyPSA.to_datarecord(n, con, results_only=results_only, base=base)
 
     @pytest.mark.parametrize(
         ("ctype", "values", "dtype", "kept"),
@@ -1614,14 +1654,258 @@ class TestPyPSA:
         static = n.c[ctype].static
         static["extra"] = pd.Series(values, index=static.index, dtype=object)
 
-        record = export_network(n, store).record
-        dim = "bus" if ctype == "Bus" else "entity"
-        spec = record.schema.properties[dim].get("extra")
-        declared = record.schema.attributes["extra"] if spec is None else spec
-        assert declared.dtype == dtype
+        record = export_network(n, store, ["extra"]).record
+        assert record.schema.attributes["extra"].dtype == dtype
         built = PyPSA.build(record).c[ctype].static["extra"]
         held = [None if pd.isna(value) else value for value in built]
         assert held == kept, "the values round-trip as declared"
+
+    @pytest.mark.parametrize("mode", ["full", "results", "collection"])
+    def test_a_declared_custom_column_is_written(self, store, mode):
+        """A declared custom column, static and a series, is written in every mode: its spec inferred under the keys a mapping gives, or given with a dim it lacks, written NULL.
+
+        Notes
+        -----
+        - [custom columns](https://energy-models.github.io/datarecord/reference/tools/#custom-columns)
+        """
+        n = _north()
+        n.add("Bus", "south")
+        root = export_network(n, store)
+        _custom(n, "Bus", "p_shed", 1.0)
+        n.c.Bus.dynamic["p_shed"] = pd.DataFrame(
+            2.0, index=n.snapshots, columns=["north"]
+        )
+        _custom(n, "Bus", "shed_cap", 3.0)
+        spec = AttributeSpec(
+            dtype="float", dims={"bus", "scenario", "snapshot"}, unit="MW"
+        )
+        source = _custom_source(mode, n, root, raise_on_unknown=True)
+        source.declare("p_shed", {"unit": "MW"})
+        source.declare("shed_cap", spec)
+        record = store.commit(source, parent=root if mode == "results" else None).record
+
+        assert record.schema.attributes["p_shed"] == spec
+        assert record.schema.attributes["shed_cap"] == spec
+        assert record.attributes["shed_cap"].df()["snapshot"].isna().all()
+        built = PyPSA.build(
+            record.select(sensitivity="a") if mode == "collection" else record
+        )
+        bus = built.c.Bus
+        assert bus.static.at["south", "p_shed"] == 1.0
+        assert bus.static["shed_cap"].tolist() == [3.0, 3.0]
+        assert bus.dynamic["p_shed"]["north"].tolist() == [2.0, 2.0]
+
+    @pytest.mark.parametrize("series", [True, False])
+    def test_a_period_collection_merges_its_custom_columns(self, store, series):
+        """Results of a myopic run carry each member's custom series at its period; a custom static value the members disagree on is refused.
+
+        Notes
+        -----
+        - [a collection](https://energy-models.github.io/datarecord/reference/tools/#a-collection)
+        """
+        root = export_network(_staggered("repeated"), store)
+        members = _myopic(_staggered("repeated"))
+        for p, m in members.items():
+            _custom(m, "Bus", "p_shed", float(p), series=series)
+        collection = _over(members, "period")
+        con = store.workspace.con
+        if not series:
+            with pytest.raises(ValueError, match="Bus 'bus' has `p_shed`"):
+                PyPSACollection.to_datarecord(
+                    collection, con, results_only=True, base=root.record
+                )
+            return
+        source = PyPSACollection.to_datarecord(
+            collection, con, results_only=True, base=root.record
+        )
+        source.declare("p_shed")
+        built = PyPSA.build(store.commit(source, parent=root).record)
+        shed = built.c.Bus.dynamic["p_shed"]["bus"]
+        assert shed.groupby(level="period").unique().map(list).to_dict() == {
+            p: [float(p)] for p in members
+        }, "each period holds its member's series"
+
+    @pytest.mark.parametrize("raise_on_unknown", [False, True])
+    @pytest.mark.parametrize(
+        ("mode", "names"),
+        [
+            ("full", ["bus.country", "p_shed"]),
+            ("results", ["country", "p_shed"]),
+            ("collection", ["bus.country", "p_shed"]),
+        ],
+    )
+    def test_an_undeclared_custom_column_is_left_out(
+        self, store, mode, names, raise_on_unknown
+    ):
+        """A custom column no one declares is left out with a warning naming it as `declare` takes it, or raises with `raise_on_unknown`.
+
+        Notes
+        -----
+        - [custom columns](https://energy-models.github.io/datarecord/reference/tools/#custom-columns)
+        """
+        root = export_network(_north(), store)
+        n = PyPSA.build(root.record)
+        _custom(n, "Bus", "country", "DE")
+        _custom(n, "Bus", "p_shed", 1.0, series=True)
+        source = _custom_source(mode, n, root, raise_on_unknown=raise_on_unknown)
+        match = re.escape(f"the network's columns {names} are declared neither")
+        if raise_on_unknown:
+            with pytest.raises(ValueError, match=match):
+                _ = source.schema
+            return
+        with pytest.warns(UserWarning, match=match):
+            record = store.commit(source, parent=root if mode == "results" else None)
+        assert "p_shed" not in record.record.schema.attributes
+
+    def test_results_write_only_what_is_declared(self, ac_dc_root):
+        """A results layer writes its declared custom results and leaves inputs, edited or not, and an earlier block's custom result to `base`.
+
+        Notes
+        -----
+        - [writing results](https://energy-models.github.io/datarecord/reference/tools/#writing-results)
+        """
+        store, con = ac_dc_root.store, ac_dc_root.record.con
+        n = PyPSA.build(ac_dc_root.record)
+        n.c.Bus.static["country"] = "XX"
+        _custom(n, "Bus", "p_shed", 1.0, series=True)
+        source = network_source(
+            n, con, ["p_shed"], results_only=True, base=ac_dc_root.record
+        )
+        with pytest.raises(ValueError, match="a results layer does not write"):
+            source.declare("bus.country")
+        first = store.commit(source, parent=ac_dc_root)
+        assert "XX" not in set(first.record.properties["bus"].df()["country"])
+
+        again = PyPSA.build(first.record)
+        again.c.Bus.dynamic["p_shed"] *= 3
+        source = network_source(again, con, results_only=True, base=first.record)
+        second = store.commit(source, parent=first).record
+        assert set(second.attributes["p_shed"].df()["value"]) == {1.0}, (
+            "a block that does not declare `p_shed` leaves the earlier rows"
+        )
+
+    def test_a_results_layer_widens_a_base_name(self, store):
+        """Re-declaring a custom result `base` declares, as each block of a rolling horizon does, keeps its unit and description and widens its dims to the column's, until the commit reads the source.
+
+        Notes
+        -----
+        - [compatibility](https://energy-models.github.io/datarecord/reference/schema/#compatibility)
+        """
+        n = _north()
+        _custom(n, "Bus", "p_shed", 1.0)
+        held = AttributeSpec(
+            dtype="float", dims={"bus", "scenario"}, unit="MW", description="shed"
+        )
+        source = network_source(n, store.workspace.con)
+        source.declare("p_shed", held)
+        root = store.commit(source, parent=None)
+        _custom(n, "Bus", "p_shed", 2.0, series=True)
+        source = network_source(
+            n, store.workspace.con, ["p_shed"], results_only=True, base=root.record
+        )
+        record = store.commit(source, parent=root).record
+        assert record.schema.attributes["p_shed"] == held.model_copy(
+            update={"dims": held.dims | {"snapshot"}}
+        )
+        assert 2.0 in set(record.attributes["p_shed"].df()["value"])
+        with pytest.raises(ValueError, match="comes after the source was read"):
+            source.declare("p_shed")
+
+    @pytest.mark.parametrize(
+        ("columns", "declare", "match"),
+        [
+            pytest.param([], ("p_shed",), "no custom column", id="unknown"),
+            pytest.param(
+                [("Bus", "p_shed", 1.0)],
+                ("p_shed", PropertySpec(dtype="float")),
+                "gives PropertySpec for a plain name",
+                id="kind",
+            ),
+            pytest.param(
+                [("Bus", "p_shed", 1.0)],
+                ("p_shed", AttributeSpec(dtype="float", dims={"bus"})),
+                r"the column is over \['bus', 'scenario'\]",
+                id="dims",
+            ),
+            pytest.param(
+                [("Bus", "p_shed", 1.0)],
+                ("p_shed", {"units": "MW"}),
+                "Extra inputs are not permitted",
+                id="unknown-key",
+            ),
+            pytest.param(
+                [("Bus", "p_shed", 1.0, True)],
+                ("bus.p_shed",),
+                "a series as a property",
+                id="dotted-series",
+            ),
+            pytest.param(
+                [("Bus", "p_shed", "shed", True)],
+                ("p_shed",),
+                "a series of text",
+                id="text-series",
+            ),
+            pytest.param(
+                [("Bus", "share", 0.5), ("Generator", "share", 0.5)],
+                ("share",),
+                "only a property can hold",
+                id="property-only",
+            ),
+            pytest.param(
+                [("Generator", "country", "DE"), ("Load", "country", 1.0)],
+                ("entity.country",),
+                "with one dtype",
+                id="two-dtypes",
+            ),
+            pytest.param(
+                [("Bus", "p_shed", 1.0)],
+                (["p_shed", "p_shed"],),
+                "a second time",
+                id="twice",
+            ),
+        ],
+    )
+    def test_declare_is_refused(self, workspace, columns, declare, match):
+        """`declare` refuses a name it cannot write as asked.
+
+        Notes
+        -----
+        - [custom columns](https://energy-models.github.io/datarecord/reference/tools/#custom-columns)
+        """
+        n = _north()
+        n.add("Load", "demand", bus="north")
+        for column in columns:
+            _custom(n, *column)
+        source = PyPSA.to_datarecord(n, workspace.con)
+        with pytest.raises((KeyError, ValueError), match=match):
+            source.declare(*declare)
+
+    def test_a_custom_result_lifts_over_a_selection(self, store, multiperiod):
+        """Results declared over the selection at one period and the one scenario land at both, `scenario` among the inferred dims.
+
+        Notes
+        -----
+        - [writing results](https://energy-models.github.io/datarecord/reference/tools/#writing-results)
+        - [lifting rows back](https://energy-models.github.io/datarecord/reference/selecting/#lift)
+        """
+        n = multiperiod.copy()
+        n.set_scenarios({"hi": 1.0})
+        root = export_network(n, store, AC_DC_DECLARED)
+        view = root.record.select(period=2030, scenario="hi")
+        built = PyPSA.build(view)
+        _custom(built, "Bus", "p_shed", 1.0, series=True)
+        con = store.workspace.con
+        source = network_source(built, con, ["p_shed"], results_only=True, base=view)
+        record = store.commit(source, parent=root).record
+
+        assert record.schema.attributes["p_shed"].dims == {
+            "bus",
+            "scenario",
+            "snapshot",
+        }
+        series = unpacked(record.attributes["p_shed"], "snapshot")
+        assert set(series["scenario"]) == {"hi"}
+        assert set(series["period"]) == {2030}
 
     def test_network_meta_keeps_non_finite_floats(self, store):
         """`n.meta` round-trips `inf`, `-inf` and `nan` as the bare words, not as null.
@@ -1685,7 +1969,7 @@ class TestPyPSA:
         from geopandas.testing import assert_geodataframe_equal
 
         n = _shaped()
-        revision = export_network(n, store)
+        revision = export_network(n, store, ["bus.country"])
         record = revision.record
         schema = record.schema
         assert schema.meta["crs"] == "EPSG:3035"
@@ -1731,7 +2015,7 @@ class TestPyPSA:
         """
         n = _shaped()
         _add_shape(n, idx="north", component="country", type="onshore")
-        built = PyPSA.build(export_network(n, store).record)
+        built = PyPSA.build(export_network(n, store, ["bus.country"]).record)
         assert {"Bus north onshore", "country north onshore"} <= set(
             built.c.Shape.static.index
         )
@@ -1793,7 +2077,7 @@ class TestPyPSA:
         n = _shaped()
         edit(n)
         with pytest.raises(ValueError, match=match):
-            PyPSA.to_datarecord(n, workspace.con)
+            PyPSA.to_datarecord(n, workspace.con).declare("bus.country")
 
     def test_a_shape_made_dim_is_no_dim_of_its_own(self, store):
         """A collection over a dim of its own beside the `country` shapes make builds back as a collection over that dim alone.
@@ -1805,8 +2089,9 @@ class TestPyPSA:
         members = {2013: _shaped(), 2014: _shaped()}
         members[2014].c.Generator.static["p_nom"] = 2.0
         layer = PyPSACollection.to_datarecord(
-            _over(members, "weather_year"), store.workspace.con
+            _over(members, "weather_year"), store.workspace.con, raise_on_unknown=True
         )
+        layer.declare("bus.country")
         record = store.commit(layer, parent=None).record
         assert not PyPSACollection.verify(record), (
             "`country` is not a second dim of its own"
@@ -1824,7 +2109,7 @@ class TestPyPSA:
 
         n = _shaped()
         n.set_scenarios(["a", "b"])
-        built = PyPSA.build(export_network(n, store).record)
+        built = PyPSA.build(export_network(n, store, ["bus.country"]).record)
         assert built.c.Shape.static.index.names == ["scenario", "name"]
         assert_geodataframe_equal(_shapes(built), _shapes(n), check_like=True)
 
@@ -1835,7 +2120,7 @@ class TestPyPSA:
         -----
         - [selecting before a build](https://energy-models.github.io/datarecord/reference/tools/#selecting-before-a-build)
         """
-        record = export_network(_shaped(), store).record
+        record = export_network(_shaped(), store, ["bus.country"]).record
         built = PyPSA.build(record.select(bus=["north"]))
         outlined = _shapes(built).index.droplevel("type").unique().tolist()
         assert outlined == [
@@ -1863,7 +2148,7 @@ class TestPyPSA:
             solved.c["Line"].static.index
         )
 
-        revision = export_network(solved, store)
+        revision = export_network(solved, store, AC_DC_DECLARED)
         record = revision.record
         names = _sub_networks(revision)
         assert names == sorted(solved.c["SubNetwork"].static.index)
@@ -1926,7 +2211,9 @@ class TestPyPSA:
         """
         n = solved
 
-        results = PyPSA.to_datarecord(n, single_revision.record.con).attributes
+        results = network_source(
+            n, single_revision.record.con, AC_DC_DECLARED
+        ).attributes
         assert "p" in results
         assert "p_nom_opt" in results
 
@@ -1962,7 +2249,9 @@ class TestPyPSA:
         -----
         - [writing results](https://energy-models.github.io/datarecord/reference/tools/#writing-results)
         """
-        results = PyPSA.to_datarecord(built, single_revision.record.con).attributes
+        results = network_source(
+            built, single_revision.record.con, AC_DC_DECLARED
+        ).attributes
         assert "p" not in results
         assert "p_nom_opt" not in results
 
@@ -1975,7 +2264,11 @@ class TestPyPSA:
         """
         n = solved
 
-        p = _flat(PyPSA.to_datarecord(n, single_revision.record.con).attributes["p"])
+        p = _flat(
+            network_source(n, single_revision.record.con, AC_DC_DECLARED).attributes[
+                "p"
+            ]
+        )
         connections = unpacked(single_revision.record.dimensions["connection"])
         per_connection = p.groupby(["entity", "port"]).size()
         assert set(per_connection.index) == set(
@@ -2488,7 +2781,7 @@ class TestPyPSA:
         if scenarios is not None:
             n.set_scenarios(scenarios)
         n.c.Generator.dynamic["p_max_pu"].iloc[0, 0] = np.nan
-        revision = export_network(n, store)
+        revision = export_network(n, store, AC_DC_DECLARED)
         n = PyPSA.build(revision.record)
         edit(n)
         wide = n.c.Generator.dynamic["p_max_pu"]
@@ -2548,7 +2841,9 @@ class TestPyPSA:
         """
         n = solved
 
-        results = PyPSA.to_datarecord(n, single_revision.record.con).attributes
+        results = network_source(
+            n, single_revision.record.con, AC_DC_DECLARED
+        ).attributes
         internal = results["p_internal"].df()
         links = list(n.c["Link"].static.index)
         assert "bus" not in internal.columns
@@ -2633,22 +2928,22 @@ class TestPyPSA:
         n.set_scenarios({"low": 0.5, "high": 0.5})
         n.c.Generator.static["score"] = [1.0, 2.0]
 
-        built = PyPSA.build(export_network(n, store).record)
+        built = PyPSA.build(export_network(n, store, ["score"]).record)
         assert built.c.Generator.static["score"].to_dict() == {
             ("low", "gen"): 1.0,
             ("high", "gen"): 2.0,
         }, "each scenario keeps its value"
 
     @pytest.mark.parametrize(
-        ("ctype", "name", "column", "low", "high"),
+        ("ctype", "name", "column", "low", "high", "declared"),
         [
-            ("Bus", "north", "country", "DE", "FR"),
-            ("GlobalConstraint", "co2", "sense", "<=", ">="),
+            ("Bus", "north", "country", "DE", "FR", ["bus.country"]),
+            ("GlobalConstraint", "co2", "sense", "<=", ">=", []),
         ],
         ids=["custom", "global-constraint"],
     )
     def test_a_property_differing_per_scenario_is_refused(
-        self, workspace, ctype, name, column, low, high
+        self, workspace, ctype, name, column, low, high, declared
     ):
         """A text custom column and a global constraint's `sense` are properties, which have no `scenario` dim.
 
@@ -2664,7 +2959,7 @@ class TestPyPSA:
         static.loc[("high", name), column] = high
 
         with pytest.raises(ValueError, match=f"'{name}' has `{column}` .* by scenario"):
-            PyPSA.to_datarecord(n, workspace.con)
+            PyPSA.to_datarecord(n, workspace.con).declare(declared)
 
     @pytest.mark.parametrize("attr", ["p_nom_extendable", "p_nom_opt"])
     def test_only_pypsas_scenario_invariant_attributes_lack_the_scenario_dim(
@@ -3100,7 +3395,9 @@ class TestPyPSA:
         myopic = store.commit(
             PyPSACollection.to_datarecord(members, store.workspace.con), parent=None
         )
-        expected = _ordered(export_network(multiperiod_solved, store).record)
+        expected = _ordered(
+            export_network(multiperiod_solved, store, AC_DC_DECLARED).record
+        )
         actual = _ordered(myopic.record)
         assert actual.keys() == expected.keys()
         for name, frame in expected.items():
@@ -3508,11 +3805,8 @@ class TestPyPSA:
         -----
         - [a collection](https://energy-models.github.io/datarecord/reference/tools/#a-collection)
         """
-        collection = _over(
-            edit({"lo": ac_dc.copy(), "hi": ac_dc.copy()}), "sensitivity"
-        )
-        layer = PyPSACollection.to_datarecord(collection, store.workspace.con)
-        record = store.commit(layer, parent=None).record
+        members = edit({"lo": ac_dc.copy(), "hi": ac_dc.copy()})
+        record = _collection(members, store, None, "sensitivity", False)
         assert ("sensitivity" in record.schema.attributes[attr].dims) == varies
 
     @pytest.mark.slow
@@ -3536,44 +3830,64 @@ class TestPyPSA:
         )
 
     @pytest.mark.parametrize(
-        ("edit", "dim", "match"),
+        ("edit", "dim", "declared", "match"),
         [
-            pytest.param(_two_levels, ["case", "run"], "one index level", id="levels"),
-            pytest.param(dict, "bus", "a dimension the PyPSA schema", id="pypsa-dim"),
-            pytest.param(dict, "scenario", "holds its scenarios itself", id="scenario"),
-            pytest.param(_moved_bus, "sensitivity", "'London' has `x`", id="property"),
-            pytest.param(_reordered_buses, "sensitivity", "orders `bus`", id="order"),
             pytest.param(
-                _with_custom_column, "sensitivity", "declares other", id="schema"
+                _two_levels, ["case", "run"], [], "one index level", id="levels"
+            ),
+            pytest.param(
+                dict, "bus", [], "a dimension the PyPSA schema", id="pypsa-dim"
+            ),
+            pytest.param(
+                dict, "scenario", [], "holds its scenarios itself", id="scenario"
+            ),
+            pytest.param(
+                _moved_bus, "sensitivity", [], "'London' has `x`", id="property"
+            ),
+            pytest.param(
+                _reordered_buses, "sensitivity", [], "orders `bus`", id="order"
+            ),
+            pytest.param(
+                _with_custom_column,
+                "sensitivity",
+                ["score"],
+                "declares other",
+                id="schema",
             ),
             pytest.param(
                 _with_custom_column_on_other_types,
                 "sensitivity",
+                ["score"],
                 "declares other",
                 id="custom-columns",
             ),
             pytest.param(
                 _with_region_shapes,
                 "region",
+                [],
                 "a dimension the members' shapes make",
                 id="shape-made-dim",
             ),
             pytest.param(
                 _with_newcomer,
                 "sensitivity",
+                [],
                 r"holds other Generator .*'Newcomer'",
                 id="entity",
             ),
             pytest.param(
                 _without_a_snapshot,
                 "sensitivity",
+                [],
                 "'hi' holds other snapshots",
                 id="snapshots",
             ),
         ],
     )
-    def test_a_collection_must_fit_its_dim(self, store, ac_dc, edit, dim, match):
-        """A member fits its dim, and holds the snapshots, declares and orders what the others do, with their properties, refused at the call.
+    def test_a_collection_must_fit_its_dim(
+        self, store, ac_dc, edit, dim, declared, match
+    ):
+        """A member fits its dim, and holds the snapshots, declares and orders what the others do, with their properties, refused by the commit at the latest.
 
         Notes
         -----
@@ -3581,7 +3895,11 @@ class TestPyPSA:
         """
         collection = _over(edit({"lo": ac_dc.copy(), "hi": ac_dc.copy()}), dim)
         with pytest.raises(ValueError, match=match):
-            PyPSACollection.to_datarecord(collection, store.workspace.con)
+            source = PyPSACollection.to_datarecord(
+                collection, store.workspace.con, raise_on_unknown=True
+            )
+            source.declare([*AC_DC_DECLARED, *declared])
+            store.commit(source, parent=None)
 
     @pytest.mark.parametrize("dim", ["weather_year", "period"])
     def test_a_record_has_one_dim_of_its_own(self, exported, sweep, solved, dim):
@@ -3743,7 +4061,7 @@ class TestPyPSA:
         """
         n = multiperiod.copy()
         n.set_scenarios({"lo": 0.2, "hi": 0.8})
-        record = export_network(n, store).record
+        record = export_network(n, store, AC_DC_DECLARED).record
         view = record.select(period=2030, scenario="hi", carrier=["AC", "wind"])
 
         assert not PyPSA.verify(view)
@@ -3785,7 +4103,7 @@ class TestPyPSA:
         """PyPSA's `""` carrier is NULL, so a load without one stays under any carrier selected."""
         n = ac_dc.copy()
         n.c.Load.static.loc["London", "carrier"] = ""
-        record = export_network(n, store).record
+        record = export_network(n, store, AC_DC_DECLARED).record
         built = PyPSA.build(record.select(carrier=["AC"]))
         assert built.c.Load.static.index.tolist() == ["London"]
 
@@ -3803,7 +4121,7 @@ class TestPyPSA:
         n = _over_periods(ac_dc, layout)
         n.c.Generator.static.loc["Manchester Gas", "build_year"] = 2040
         n.c.Generator.static.loc["Norway Gas", ["build_year", "lifetime"]] = [2000, 35]
-        record = export_network(n, store).record
+        record = export_network(n, store, AC_DC_DECLARED).record
 
         built = PyPSA.build(record.select(period=period))
 
@@ -3846,7 +4164,7 @@ class TestPyPSA:
             sense="<=",
             constant=1.0,
         )
-        record = export_network(n, store).record
+        record = export_network(n, store, AC_DC_DECLARED).record
 
         built = PyPSA.build(record.select(period=value))
 
@@ -3889,7 +4207,7 @@ class TestPyPSA:
         n = ac_dc.copy()
         n.set_scenarios({"lo": 0.2, "mid": 0.3, "hi": 0.5})
         n.c.Generator.static.loc[("hi", "Norway Gas"), "marginal_cost"] = 99.0
-        return export_network(n, store)
+        return export_network(n, store, AC_DC_DECLARED)
 
     def test_one_scenario_is_a_deterministic_network_of_its_values(self, stochastic):
         built = PyPSA.build(stochastic.record.select(scenario="hi"))
@@ -3958,7 +4276,7 @@ class TestPyPSA:
     def test_selected_scenarios_weighing_nothing_are_refused(self, store, ac_dc):
         n = ac_dc.copy()
         n.set_scenarios({"lo": 0.0, "mid": 0.0, "hi": 1.0})
-        record = export_network(n, store).record
+        record = export_network(n, store, AC_DC_DECLARED).record
         with pytest.raises(ValueError, match="weighing nothing"):
             PyPSA.build(record.select(scenario=["lo", "mid"]))
 
@@ -4022,11 +4340,11 @@ class TestPyPSA:
         members[2013].c.Bus.static["x"] = 1.0
         members[2019].c.Bus.static["x"] = 1.0 + nudge
         collection = _over(members, "weather_year")
+        record = PyPSACollection.to_datarecord(collection, workspace.con)
         if not agreed:
             with pytest.raises(ValueError, match="has `x`"):
-                PyPSACollection.to_datarecord(collection, workspace.con)
+                _ = record.properties
             return
-        record = PyPSACollection.to_datarecord(collection, workspace.con)
         assert record.properties["bus"].df()["x"].tolist() == [1.0]
 
     def test_a_member_holds_the_entities_its_label_keeps(self, workspace, tmp_path):

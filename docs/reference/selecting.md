@@ -140,6 +140,9 @@ The fields come back in the base's field order.
 A row NULL on the squeezed dimension in the base was settled to the label, so it comes back at the label.
 `lift` raises `KeyError` when the base declares no such attribute.
 
+`view.lift_over(dims, rel)` lifts rows of an attribute that the base does not declare, such as a tool's new result, over the dimensions `dims` you give it.
+`lift(attribute, rel)` is `lift_over(view.base.schema.dimensions_of(attribute), rel)`.
+
 !!! info "See also"
 
     - [The record](record.md) describes the members a selection shares with every record.

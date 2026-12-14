@@ -213,21 +213,49 @@ A Link's and a Process's own `p` is `p_internal` over `entity`.
 
 ### Custom columns
 
-A custom column is a static column that PyPSA's registry lacks, placed on its type's dimension:
+A custom column is a static column or a time series of a network that PyPSA's registry lacks.
+`to_datarecord` writes one only where the record declares it: `base` declares it, or you declare it on the source before the commit.
 
-| Custom column                                                                                   | Placed as                       |
-| ----------------------------------------------------------------------------------------------- | ------------------------------- |
-| a text column, such as `Bus.country`                                                            | a property, `bus.country`       |
-| a column of a standard type                                                                     | a property                      |
-| a column that types of two dimensions have, or that the registry declares over other dimensions | a property                      |
-| any other column, such as `Bus.nom_max_onwind_2050`                                             | an attribute over the dimension |
+```python
+source = PyPSA.to_datarecord(n, ws.con)
+source.declare(["bus.country", "carrier.marginal_cost"])
+root = store.commit(source, parent=None)
+```
 
-A custom property takes its dtype from its values, and has no default.
-A text property named like a dimension refers to that dimension.
-`meta["custom_columns"]` lists each component type's custom columns.
-`to_datarecord` raises `ValueError` for a custom property that two types of one dimension have with two dtypes.
-It also raises for a value of a referring property that names no label.
-It raises for a custom column on a Shape, or named `shape_…`, `snapshot`, `timestep`, `period`, `scenario`, `entity` or `connection`.
+A dotted `dim.name` declares a property of the dimension `dim`, and a plain name declares an attribute, as `WorkingRecord.set` names them.
+`declare` takes one name or a list, acts on the source in place, and applies a `spec` you give to every name: a `PropertySpec` for a dotted name, an `AttributeSpec` for a plain one.
+A mapping as `spec`, such as `{"unit": "MW"}`, sets only its keys over the spec `declare` infers, and `declare` checks the result as it checks a spec you give.
+Without `spec`, `declare` infers the dtype from the values and the dimensions from where the column is:
+
+| Custom column of a type of `dim`                   | Declared as                                        |
+| -------------------------------------------------- | -------------------------------------------------- |
+| a static column, such as `Bus.nom_max_onwind_2050` | an attribute over `dim` and `scenario`             |
+| a time series, or a static column and a series     | an attribute over `dim`, `scenario` and `snapshot` |
+| a static column under a dotted name                | a property of `dim`, with no default               |
+| a text column named like a dimension, dotted       | a property of `dim` that refers to that dimension  |
+
+A text column under a plain name is a `str` attribute.
+An `AttributeSpec` may declare dimensions the column lacks, and `to_datarecord` writes those NULL, which the [broadcast rule](data-model.md#the-broadcast-rule) reads as every label.
+A name that `base` declares keeps `base`'s spec without `spec`, and a `spec` you give widens it as [`compatible_with`](schema.md#compatibility) accepts.
+`meta["custom_columns"]` lists each component type's custom columns that the layer writes.
+
+`declare` raises `KeyError` for a name that is no custom column of the network, and `ValueError` for:
+
+- a `spec` of the other kind, a mapping that no spec of the name's kind validates, or one without a dimension the column has.
+- a name declared twice, or any call after the source has been read.
+- a dotted name in a results layer or for a time series, or a time series of text.
+- a plain name for a column only a property can contain: one on types of two dimensions, on a standard type, or named like a registry attribute over other dimensions.
+- a column that two types of one dimension have with two dtypes.
+- a property that differs between scenarios, or a referring property with a value that names no label.
+
+At the first read of the source's schema, which `Store.commit` and `ws.write` make before they write a file, `to_datarecord` leaves out each custom column that nobody declares, with a `UserWarning` that lists the names as `declare` takes them:
+
+```text
+UserWarning: the network's columns ['bus.country', 'p_shed'] are declared neither by PyPSA nor by the record, so the layer leaves them out; declare each on the source before the commit, such as `source.declare(['bus.country', 'p_shed'])` (https://energy-models.github.io/datarecord/reference/tools/#custom-columns)
+```
+
+With `raise_on_unknown=True`, `to_datarecord` raises `ValueError` with the same message instead.
+`to_datarecord` also raises `ValueError` for a custom column on a Shape, or one named `shape_…`, `snapshot`, `timestep`, `period`, `scenario`, `entity` or `connection`.
 
 ### A value its type does not take
 
@@ -292,7 +320,7 @@ Over fewer periods, it raises where `build_year` or `lifetime` varies along a di
 `to_datarecord(n, con)` writes the whole network, its frames in PyPSA's order.
 It adds each carrier that `n.carriers` lacks, writes PyPSA's `""` carrier as NULL, and writes a value shared by every scenario with `scenario` NULL.
 It leaves out a static value at its default, so an unsolved network has no result.
-It writes each input at a port, at its default too, and each custom column placed as an attribute.
+It writes each input at a port, at its default too, and each declared custom attribute.
 It raises `UnsupportedRecordError` for two types with one name, and `ValueError` for a property that differs between scenarios.
 
 `to_datarecord(n, con, base=record)` writes only what changed from `base`:
@@ -304,11 +332,12 @@ It raises `UnsupportedRecordError` for two types with one name, and `ValueError`
 | an axis        | whole, always                                                                      |
 
 A value with `scenario` NULL is left out only where `base` resolves the same value at each scenario.
-An input at a port or a custom column placed as an attribute is written wherever `base` has no value for it.
+An input at a port or a declared custom attribute is written wherever `base` has no value for it.
 A value set back to its default over a `base` with another is written.
 Values compare exactly, and NULL equals NULL.
-The schema declares each property that `base` declares on a dimension of the network and the network lacks, such as a snapshot property another tool added.
-The network has no column for it, so the store fills it from `base` on commit ([property columns a layer omits](layers.md#property-columns-a-layer-omits)).
+The schema declares each property and attribute that `base` declares on dimensions of the network, so the layer writes `base`'s custom columns without a `declare`.
+A property the network lacks, such as a snapshot property another tool added, has no column in the network.
+The store fills it from `base` on commit ([property columns a layer omits](layers.md#property-columns-a-layer-omits)), and an attribute the network lacks reads `base`'s values.
 `to_datarecord` raises `ValueError` where `base` is a selection, has a dimension of its own, or has other investment periods than the network.
 
 `to_datarecord(n, con, results_only=True, base=record)` presents only the solve's results:
@@ -318,7 +347,8 @@ results = PyPSA.to_datarecord(n, ws.con, results_only=True, base=inputs.record)
 solved = store.commit(results, parent=inputs)
 ```
 
-- The layer has the results and the intermediate results they need, at their defaults too. It has no input, shape or standard type.
+- The layer has the results, the intermediate results they need, at their defaults too, and the custom attributes declared on the source. It has no input, shape or standard type.
+- An input, or a custom column that `base` declares and the source does not, is left to `base`, even where the network changed it. A block that computes `p_shed` again declares it again.
 - A result of `base` that the solve does not write again is NULL, at the scenarios, buses, global constraints, entities and connections the network has.
 - A series is written at the network's snapshots, and `base`'s values stand at the others.
 - Over a multi-period `base`, a result such as `p_nom_opt` is written for the entities active in the network's periods.
@@ -370,7 +400,7 @@ An asset held again after a gap is refused.
 `to_datarecord` adds the dimension to the schema and to `partial`.
 An attribute whose values agree across the members is written once, as declared, and one whose values differ varies over the dimension.
 A later layer whose values differ widens the attribute's `dims` by the dimension.
-Members must have the same snapshots, components, schema and custom columns.
+Members must have the same snapshots, components, schema and declared custom columns.
 Their axes are one union in the first member's order, and a label's properties agree across them.
 `build` gives member `label` as `PyPSA.build(record.select(dim=label))`.
 Results of a collection of fewer labels than `base` has are at each member's label, even where the members agree.

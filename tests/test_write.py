@@ -30,10 +30,12 @@ from datarecord.schema.specs import AttributeSpec, Dimension, PropertySpec
 from datarecord.store.manifest import LayerFiles, Manifest
 from datarecord.tools.pypsa import PyPSA
 from tests.fixtures import (
+    AC_DC_DECLARED,
     broadcast,
     empty_child,
     empty_root,
     export_network,
+    network_source,
     relation,
     schema,
     unpacked,
@@ -1719,7 +1721,7 @@ def test_a_commit_keeps_a_multi_dims_property_by_label(store):
 
 def test_to_datarecord_lists_without_unpivoting(store, ac_dc):
     """Key sets come off the network and its registry, so listing is cheap."""
-    source = PyPSA.to_datarecord(ac_dc, store.workspace.con)
+    source = network_source(ac_dc, store.workspace.con, AC_DC_DECLARED)
     assert "entity" in source.dimensions
     assert "connection" in source.dimensions
     assert "p_max_pu" in source.attributes

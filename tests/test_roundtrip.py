@@ -13,7 +13,7 @@ import pandas as pd
 import pytest
 
 from datarecord.tools.pypsa import PyPSA
-from tests.fixtures import export_network
+from tests.fixtures import AC_DC_DECLARED, export_network
 
 
 def _has_export_to_parquet() -> bool:
@@ -107,7 +107,8 @@ def test_roundtrip_matches_original(built, ac_dc):
 
 def test_roundtrip_on_a_callers_connection(tmp_path, caller_workspace, ac_dc):
     """No export or build reads a caller's table named as one of `DECOYS`."""
-    revision = export_network(ac_dc, caller_workspace.store(str(tmp_path)))
+    store = caller_workspace.store(str(tmp_path))
+    revision = export_network(ac_dc, store, AC_DC_DECLARED)
     assert_networks_equal(PyPSA.build(revision.record), ac_dc)
 
 

@@ -138,6 +138,35 @@ snapshot
 
 A result is an attribute like any input, and a read of `solved` returns both. `PyPSA.build(solved.record)` puts the results back into `net.buses_t.marginal_price`. A later solve over `solved` writes another child, and where both set the same row, a read returns the later solve's value.
 
+## Write a custom result
+
+A column that you add to the network after the solve is a [custom column](../reference/tools.md#custom-columns), and `to_datarecord` writes it only once you declare it on the source. Declare a series with the unit it has, and leave the rest of its spec and that of a static column to `declare`:
+
+```python
+available = net.get_switchable_as_dense("Generator", "p_max_pu") * net.generators.p_nom
+net.generators_t["headroom"] = available - net.generators_t.p
+net.generators["peak_headroom"] = net.generators_t["headroom"].max()
+
+results = PyPSA.to_datarecord(net, ws.con, results_only=True, base=inputs.record)
+results.declare("headroom", {"unit": "MW"})
+results.declare("peak_headroom")
+headroom = store.commit(results, parent=inputs)
+schema = headroom.record.schema
+print(
+    schema.attributes["headroom"].unit, sorted(schema.attributes["peak_headroom"].dims)
+)
+print(headroom.record.attributes["peak_headroom"].df()[["entity", "value"]])
+```
+
+```text
+MW ['entity', 'scenario']
+  entity  value
+0  wind1   30.0
+1   gas1   76.0
+```
+
+`declare` inferred `headroom` as a float over `entity`, `scenario` and `snapshot`, and `peak_headroom` over `entity` and `scenario`. Without the two `declare` calls, the commit leaves both columns out with a `UserWarning` that lists them. Pass `raise_on_unknown=True` to `to_datarecord` to raise instead, such as in CI.
+
 ## Build from a selection
 
 `PyPSA.build` takes a [selection](../reference/selecting.md) of a record and builds the network of its labels. Along a dimension the network keeps, such as `snapshot` or `bus`, pass a list, because one label of it is refused:

@@ -213,6 +213,7 @@ Labels are data, and these rules do not apply to them.
 | remove a dimension from `partial`                         | no         |
 
 Moving a name between `attributes` and `properties`, or between subjects, removes it, so `compatible_with` reports it.
+A tool's `declare` on a name the schema declares already, such as the PyPSA tool's ([custom columns](tools.md#custom-columns)), widens the spec by what `compatible_with` accepts and refuses any other change.
 An incompatible change needs the record rewritten under the new schema, such as a standalone directory written with `ws.write`.
 
 ## One schema per record

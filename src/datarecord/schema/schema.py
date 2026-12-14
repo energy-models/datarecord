@@ -1243,6 +1243,69 @@ class Schema(_Declared):
         return problems
 
 
+def declaring(
+    schema: Schema, name: str, spec: PropertySpec | AttributeSpec, call: str
+) -> Schema:
+    """`schema` with `spec` declared under `name`, itself where `name` is declared so already.
+
+    A dotted `subject.name` declares a property and takes a `PropertySpec`; a
+    plain name declares an attribute and takes an `AttributeSpec`. A name
+    already declared widens only as `compatible_with` accepts. `partial`
+    stays as it is.
+
+    Parameters
+    ----------
+    call
+        The call declaring it, as its messages name it, such as
+        `` `declare('p_shed', ...)` ``.
+
+    Raises
+    ------
+    ValueError
+        If `spec` is of the other kind than its name gives, a plain name is a
+        dimension, the widened schema is invalid, or `compatible_with` refuses
+        the change.
+
+    Notes
+    -----
+    - [the schema](https://energy-models.github.io/datarecord/reference/schema/)
+    - [compatibility](https://energy-models.github.io/datarecord/reference/schema/#compatibility)
+    """
+    subject, dot, prop = name.partition(".")
+    if isinstance(spec, PropertySpec) != bool(dot):
+        msg = (
+            f"{call} gives {type(spec).__name__} for a "
+            f"{'dotted' if dot else 'plain'} name; a property is named "
+            "`subject.name` and takes a `PropertySpec`, an attribute is a plain "
+            "name with an `AttributeSpec`"
+        )
+        raise ValueError(msg)
+    if not dot and name in schema.dimensions:
+        msg = f"{call} redeclares the dimension {name!r} as an attribute; a name keeps its kind"
+        raise ValueError(msg)
+    held: Mapping[str, Any] = (
+        schema.properties.get(subject, {}) if dot else schema.attributes
+    )
+    key = prop if dot else name
+    if held.get(key) == spec:
+        return schema
+    update = (
+        {"properties": {**schema.properties, subject: {**held, prop: spec}}}
+        if dot
+        else {"attributes": {**held, name: spec}}
+    )
+    wider = Schema(**{**schema.model_dump(), **update})
+    problems = wider.compatible_with(schema)
+    if problems:
+        msg = (
+            f"{call} redeclares it incompatibly: {'; '.join(problems)}; keep its "
+            "dtype and dimensions, adding a dimension or a unit at most "
+            "(https://energy-models.github.io/datarecord/reference/schema/#compatibility)"
+        )
+        raise ValueError(msg)
+    return wider
+
+
 def packed(
     schema: Schema, multi: str, present: Container[str], dims: Mapping[str, Any]
 ) -> Expression:

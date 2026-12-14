@@ -11,6 +11,31 @@ All notable changes to datarecord are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- `PyPSA.to_datarecord` and `PyPSACollection.to_datarecord` return a
+  `PyPSASource`, a `RecordLike` protocol with `declare(names, spec=None)`. A dotted `dim.name` declares a property, a
+  plain name an attribute, as `WorkingRecord.set` names them. A declared custom
+  column, static or a time series, is written with its dtype and dims inferred
+  or with the spec given, on a full export and with `results_only=True`. A
+  mapping as the spec, such as `{"unit": "MW"}`, sets only its keys over the
+  inferred spec (#207).
+- `Selection.lift_over(dims, rel)` puts the squeezed labels back on rows of an
+  attribute the base need not declare, over the dims given (#207).
+
+### Changed
+
+- Breaking: `PyPSA.to_datarecord` writes a column that neither PyPSA nor the
+  record declares only once it is declared. The first read of the source's
+  schema, by `Store.commit` or `ws.write`, leaves out an undeclared one with a
+  `UserWarning` that lists the names as `source.declare` takes them, or raises
+  `ValueError` with `raise_on_unknown=True`, which
+  `PyPSACollection.to_datarecord` takes too. A full export wrote static custom
+  columns before, a text one as a property. `meta["custom_columns"]` lists only
+  the custom columns the layer writes. A full export over `base` declares
+  `base`'s attributes, so a network that lacks one reads `base`'s values
+  (#207).
+
 ### Fixed
 
 - `PyPSA.to_datarecord` refuses a time series whose column names no

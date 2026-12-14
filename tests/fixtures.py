@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import threading
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from itertools import product
@@ -404,17 +404,38 @@ def empty_child(parent: Revision, schema: Schema | None = None) -> HandBuilt:
     return HandBuilt(parent.store.claim(parent=parent), declared)
 
 
-def export_network(n, store: Store) -> Revision:
-    """Write `n` as a new root of `store`, through the record layer's own writer.
+#: `ac_dc_meshed`'s custom columns, as its export declares them.
+AC_DC_DECLARED = (
+    "bus.country",
+    "carrier.marginal_cost",
+    "carrier.efficiency",
+    "carrier.capital_cost",
+)
+
+
+def network_source(n, con, declare: Iterable[str] = (), **kwargs: Any):
+    """`n` as `PyPSA.to_datarecord(n, con, **kwargs)` presents it, its custom columns `declare` names declared.
+
+    A custom column `declare` lacks raises at the first read of the schema, so
+    no test loses one to the warning.
+    """
+    from datarecord.tools.pypsa import PyPSA
+
+    source = PyPSA.to_datarecord(n, con, raise_on_unknown=True, **kwargs)
+    source.declare(declare)
+    return source
+
+
+def export_network(n, store: Store, declare: Iterable[str] = ()) -> Revision:
+    """Write `n` as a new root of `store`, through the record layer's own writer, its custom columns `declare` names declared (`network_source`).
 
     Not `n.export_to_parquet`: that emits PyPSA's upstream manifest format,
     which is a different vocabulary from the schema a record declares.
     Going through `store.commit` means a test record is written exactly as
     `blocks` writes one.
     """
-    from datarecord.tools.pypsa import PyPSA
-
-    return store.commit(PyPSA.to_datarecord(n, store.workspace.con), parent=None)
+    source = network_source(n, store.workspace.con, declare)
+    return store.commit(source, parent=None)
 
 
 def widened(base: Schema, attribute: str) -> Schema:
