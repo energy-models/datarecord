@@ -34,6 +34,9 @@ All notable changes to datarecord are documented here. The format follows
 - `PyPSA.build` on a selection narrowed to one period takes about as long as
   on the whole record. `select` holds the labels it keeps in memory, so
   DuckDB no longer parses them again as SQL text for every attribute.
+- `PyPSA.build` adds a type's custom columns in the schema's order, the order
+  the network held them in, on every call. It took the order from `flags()`,
+  which differs from call to call.
 - `PyPSA.build` needs about the memory of the series frames it returns,
   rather than several times it. It scatters the rows into each frame batch
   by batch and no longer copies the frame, and DuckDB now hashes the small
