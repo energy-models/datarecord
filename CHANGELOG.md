@@ -31,8 +31,6 @@ All notable changes to datarecord are documented here. The format follows
   component of its own type, naming the type, the attribute and the columns.
   A column named like another type's component was written onto that
   component, and one naming nothing failed only at the write.
-- `PyPSA.build` refuses a record whose rows of an attribute name several
-  labels of a dim PyPSA's registry declares it without, such as a generator's
 - `PyPSA.build` on a selection narrowed to one period takes about as long as
   on the whole record. `select` holds the labels it keeps in memory, so
   DuckDB no longer parses them again as SQL text for every attribute.
