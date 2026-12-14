@@ -24,6 +24,9 @@ All notable changes to datarecord are documented here. The format follows
   component, and one naming nothing failed only at the write.
 - `PyPSA.build` refuses a record whose rows of an attribute name several
   labels of a dim PyPSA's registry declares it without, such as a generator's
+- `PyPSA.build` on a selection narrowed to one period takes about as long as
+  on the whole record. `select` holds the labels it keeps in memory, so
+  DuckDB no longer parses them again as SQL text for every attribute.
 
 ## v0.1.0a3 (2026-12-01)
 
