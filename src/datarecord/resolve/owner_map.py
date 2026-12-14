@@ -546,8 +546,9 @@ def _extended(
     A dimension new to the schema gains its entry in both flag structs, false.
     A dimension of `to` outside `shape`, new to the attributes' `dims`, sets
     `broadcast`: the rows hold NULL along it. A dimension of `joining`, joining
-    `partial`, gains an index column, NULL on each row not varying along it,
-    and each row varying along it is split (`_split`). `rel` itself where
+    `partial`, gains an index column, NULL on each row not varying along it or
+    along the multi-dimension whose field draws on it, and each row varying
+    so is split (`_split`). `rel` itself where
     `now` changes none of these.
 
     Notes
@@ -557,7 +558,8 @@ def _extended(
     gained = to - shape
     if not joining and not gained and list(now.dimensions) == list(was.dimensions):
         return rel
-    varying = [d for d in joining if d in shape]
+    carried = {d: now.index_column(d, shape) for d in joining}
+    varying = [c[0] for c in carried.values() if c is not None]
     splits = reduce(
         operator.or_,
         (_flag("varies", d) for d in varying),
@@ -615,7 +617,7 @@ def _split(
     grouped = [*was_cols, *joining, "attribute", LAYER_COLUMN, *carried]
     pairs = rows.project(col(LAYER_COLUMN), col("attribute")).distinct().fetchall()
     files = [
-        _tagged(now, rel, layer)
+        _tagged(now, rel, layer, *_keyed_under(was, rel))
         for layer, attribute in pairs
         if (rel := owned_rows(owner(layer), attribute)) is not None
     ]
@@ -629,7 +631,15 @@ def _split(
     ).set_alias("m")
     joined = stored.join(
         union_all_by_name(files).set_alias("f"),
-        null_safe("m", "f", (LAYER_COLUMN, "attribute", *was_dims)),
+        ex_all(
+            [
+                null_safe("m", "f", (LAYER_COLUMN, "attribute")),
+                *(
+                    sql(f"{col('m', d)} IS NOT DISTINCT FROM {col('f', _was_key(d))}")
+                    for d in was_dims
+                ),
+            ]
+        ),
     ).project(
         *(col("m", c).alias(c) for c in (*was_cols, *carried)),
         *(col("f", c).alias(c) for c in filed),
@@ -643,6 +653,23 @@ def _split(
     )
     gone = {d: g for d in joining if (g := dead(d)) is not None}
     return _prune(split, gone)
+
+
+def _was_key(dim: str) -> str:
+    return f"_f_was_{dim}"
+
+
+def _keyed_under(was: Schema, rel: DuckDBPyRelation) -> list[Expression]:
+    """The labels attribute rows `rel` hold of each `partial` dimension of `was`, keyed as `_split` joins them.
+
+    Read under `was`, as the map rows being split were: a field `was` draws a
+    label from may be no index of the wider schema, once its multi-dimension
+    joins `partial` itself (`Schema.index_column`).
+    """
+    return [
+        was.index_label(d, rel.columns).alias(_was_key(d))
+        for d in was.partial_dimensions
+    ]
 
 
 def _fold_map(

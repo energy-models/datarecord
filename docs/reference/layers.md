@@ -68,11 +68,14 @@ A read opens exactly the files the manifest lists, and ignores any other file in
 
 `partial` is the set of dimensions, declared as `Schema.partial`, along which a layer overrides one value per label.
 Along any other dimension, a layer restates the whole extent of each map row it touches.
-The owner map assigns an attribute's values to a layer per map row. Its index is the attribute's dimensions that are in `partial`, with the attribute's name:
+The owner map assigns an attribute's values to a layer per map row. Its index is each dimension in `partial` that the attribute's rows hold a label of, with the attribute's name.
+A row holds a label of a dimension in its own column, or in a field of a multi-dimension outside `partial` ([a field of a multi-dimension](#a-field-of-a-multi-dimension)):
 
 ```text
-index(attribute) = (attribute.dims ∩ partial, attribute)
+index(attribute) = (dimensions in partial that the attribute's rows hold a label of, attribute)
 ```
+
+`Schema.owned_per(attribute)` returns those dimensions.
 
 With `partial = {"entity"}`, `p_max_pu` over `entity` and `snapshot` has a map row per entity. The owner map assigns the snapshot series of each entity whole to one layer:
 
@@ -84,13 +87,50 @@ The child changes wind at snapshot 1 and so writes wind's whole series.
 The read takes gas from the root, since the child writes no gas row, and wind from the child.
 A [`WorkingRecord`](editing.md) stages the rest of the series for you: `set("p_max_pu", 0.9, entity="wind", snapshot=1)` also stages wind's row at snapshot 0.
 
-- A multi-dimension in `partial` is in the index as its struct column, so a layer overrides one tuple's value. With `connection` outside `partial`, a layer that changes one connection's `efficiency` restates every connection's.
+- A multi-dimension in `partial` is in the index as its struct column, so a layer overrides one tuple's value. With `entity` in `partial` and `connection` outside it, a layer that changes one connection's `efficiency` restates that entity's connections.
 - The owner map assigns a curve whole to one layer, because `breakpoint` is not in the index.
 - `partial` applies to attribute values alone. A layer that changes an axis restates the whole axis, whatever `partial` contains ([removing labels](#removing-labels)).
 - Only a property of a dimension in `partial` can be categorising ([the data model](data-model.md)).
 - The fold reads each layer under the schema in its own manifest, so a child may add a dimension to `partial` ([a wider schema](resolution.md#a-wider-schema)).
 
 Under the PyPSA schema's `partial`, a layer overrides one bus's `v_nom` and restates every carrier's `co2_emissions`, because `carrier` is not in `partial`.
+
+### A field of a multi-dimension
+
+A dimension in `partial` that a multi-dimension outside `partial` is over is in the index of each attribute over that multi-dimension.
+The map row's label is the multi-dimension's field over the dimension.
+Here `snapshot` is over `period` and `timestep`, and `p` is over `entity` and `snapshot`:
+
+```python
+schema = Schema(
+    dimensions={
+        "entity": Dimension(dtype="str"),
+        "period": Dimension(dtype="int"),
+        "timestep": Dimension(dtype="int"),
+        "snapshot": Dimension(over=["period", "timestep"]),
+    },
+    attributes={"p": AttributeSpec(dtype="float", dims={"entity", "snapshot"})},
+    partial={"entity", "period"},
+)
+print(sorted(schema.owned_per("p")))
+```
+
+```text
+['entity', 'period']
+```
+
+A layer owns `p` per entity and period, so a layer that re-solves 2050 writes 2050's series alone.
+A read takes every other period from the layers below.
+A [`WorkingRecord`](editing.md) edit at one snapshot of 2050 stages 2050's other snapshots as the record reads them, and stages no row of another period.
+
+- A row that leaves the multi-dimension NULL leaves its field NULL, so the row covers every label of the dimension ([the broadcast rule](data-model.md)).
+- The fields of a multi-dimension in `partial` add nothing, since its whole tuple is in the index.
+- A multi-dimension with two fields over the dimension holds no single label of it, so the attribute is not owned per that dimension. With `branch` over `bus0` and `bus1`, both over `bus`, and `partial = {"bus"}`, the schema builds and a layer owns `s_nom` over `branch` whole.
+- datarecord refuses an attribute over two multi-dimensions that each have a field over one dimension in `partial`, as no one field decides which label a row covers. List one of them in `partial`:
+
+  ```text
+  the multi-dimensions ['snapshot', 'horizon'] each have a field over the `partial` dimension 'period', so a row over both has no one label of 'period' to be owned by; list one of them in `partial` (https://energy-models.github.io/datarecord/reference/layers/#partial)
+  ```
 
 !!! info "See also"
 

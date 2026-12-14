@@ -84,6 +84,63 @@ def test_ownership_is_derived_not_declared():
     assert s.owned_per("carrier") == frozenset({"entity"})
 
 
+def _periods(partial: set[str], dims: set[str]) -> Schema:
+    return Schema(
+        dimensions={
+            "entity": Dimension(dtype="str"),
+            "bus": Dimension(dtype="str"),
+            "period": Dimension(dtype="int"),
+            "timestep": Dimension(dtype="int"),
+            "snapshot": Dimension(over=["period", "timestep"]),
+            "stage": Dimension(over={"period": "period", "bus": "bus"}),
+        },
+        attributes={"p": AttributeSpec(dtype="float", dims=dims)},
+        partial=partial,
+    )
+
+
+@pytest.mark.parametrize(
+    ("partial", "owned"),
+    [
+        ({"entity", "period"}, {"entity", "period"}),
+        ({"entity"}, {"entity"}),
+        ({"entity", "period", "snapshot"}, {"entity", "snapshot"}),
+    ],
+    ids=["through-the-field", "field-not-partial", "multi-dimension-partial"],
+)
+def test_a_partial_dimension_owns_through_a_field(partial, owned):
+    """A `partial` dimension owns an attribute over a multi-dimension outside `partial` that has a field over it."""
+    s = _periods(partial, {"entity", "snapshot"})
+    assert s.owned_per("p") == frozenset(owned)
+
+
+def test_two_multi_dimensions_over_one_partial_dimension_are_refused():
+    """A row over two multi-dimensions with a field over `period` has no one label of `period`."""
+    with pytest.raises(
+        ValidationError, match="each have a field over the `partial` dimension 'period'"
+    ):
+        _periods({"entity", "period"}, {"entity", "snapshot", "stage"})
+    assert _periods(
+        {"entity", "period", "stage"}, {"entity", "snapshot", "stage"}
+    ).owned_per("p") == frozenset({"entity", "period", "stage"}), (
+        "`stage` in `partial` leaves `snapshot` the one field over `period`"
+    )
+
+
+def test_a_multi_dimension_with_two_fields_over_a_partial_dimension_owns_none():
+    """A branch over `bus0` and `bus1` holds no one label of `bus`, so `bus` in `partial` does not own `s`."""
+    s = Schema(
+        dimensions={
+            "entity": Dimension(dtype="str"),
+            "bus": Dimension(dtype="str"),
+            "branch": Dimension(over={"bus0": "bus", "bus1": "bus"}),
+        },
+        attributes={"s": AttributeSpec(dtype="float", dims={"entity", "branch"})},
+        partial={"entity", "bus"},
+    )
+    assert s.owned_per("s") == frozenset({"entity"})
+
+
 def test_partial_dimensions_is_the_union_over_attributes():
     """The owner map's index is one fixed tuple, so an unowned dim is NULL rather than absent."""
     s = _schema()

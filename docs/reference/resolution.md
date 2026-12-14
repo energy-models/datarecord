@@ -41,17 +41,17 @@ The child's entity file is the resolved entity axis, and the root's scenario fil
 ## The owner map
 
 The owner map is the fold's result: per attribute, each map row a layer wrote and the layer the map assigns it to.
-Its index is the attribute's dimensions in [`partial`](layers.md#partial) and the attribute's name.
+Its index is each dimension in [`partial`](layers.md#partial) that the attribute's rows hold a label of, in its own column or a multi-dimension's field, and the attribute's name.
 The map contains no values, so its size does not depend on the length of a series or a curve.
 
-| Column                         | Contains                                                                                                     |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------ |
-| one per dimension in `partial` | the map row's label, or NULL where the row leaves the dimension NULL. A multi-dimension is one struct column |
-| `attribute`                    | the attribute's name                                                                                         |
-| `layer_uuid`                   | the layer the map assigns the row to                                                                         |
-| `varies`                       | a struct with a boolean per dimension: whether the layer's rows of this map row set the dimension            |
-| `broadcast`                    | a struct with a boolean per dimension: whether the layer's rows of this map row leave the dimension NULL     |
-| `breakpoints`                  | whether the layer's rows of this map row form a curve                                                        |
+| Column                         | Contains                                                                                                                                                                                        |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| one per dimension in `partial` | the map row's label, or NULL where the row leaves the dimension NULL. A multi-dimension is one struct column. A dimension the rows hold through a multi-dimension's field has the field's label |
+| `attribute`                    | the attribute's name                                                                                                                                                                            |
+| `layer_uuid`                   | the layer the map assigns the row to                                                                                                                                                            |
+| `varies`                       | a struct with a boolean per dimension: whether the layer's rows of this map row set the dimension                                                                                               |
+| `broadcast`                    | a struct with a boolean per dimension: whether the layer's rows of this map row leave the dimension NULL                                                                                        |
+| `breakpoints`                  | whether the layer's rows of this map row form a curve                                                                                                                                           |
 
 The map has each map row as its layer wrote it, a NULL included.
 It has one row per layer and distinct labels on its index, and one overlap row for each pair of rows that [cross](#crossing-rows).
@@ -147,7 +147,7 @@ Take `partial = {"entity"}`, a root with `p_max_pu` for wind at snapshots 0, 1 a
 
 The child writes no `p_max_pu` file, yet the read drops the root's row at snapshot 2 and returns its other two rows.
 
-With `connection` outside `partial`, a connection attribute's index is the attribute's name alone.
+With `connection` outside `partial`, a connection attribute's index is `entity`, through `connection`'s field over it, and the attribute's name.
 Removing a tuple then removes its values at read, as it does for a multi-dimension in `partial` at the fold.
 
 ## A dimension outside `partial`
@@ -155,6 +155,8 @@ Removing a tuple then removes its values at read, as it does for a multi-dimensi
 A crossing along a dimension outside `partial` has no index column for an overlap row to set.
 A `WorkingRecord` settles such a crossing as it stages.
 Where a staged row leaves the dimension NULL over a parent row that sets it, the commit also writes the value along the parent's labels.
+Where the index holds a dimension through a multi-dimension's field, a `WorkingRecord` restates the multi-dimension only within the labels of the field it touches.
+With `partial = {"entity", "period"}`, an edit of `p` at one snapshot of 2050 carries 2050's other snapshots from the layer below, and does not restate 2030 ([a field of a multi-dimension](layers.md#a-field-of-a-multi-dimension)).
 
 <figure class="diagram">
 --8<-- "docs/static/resolution-outside.svg"
@@ -176,7 +178,7 @@ A child's schema may be wider than its parent's where the change passes [`compat
 The fold then extends the parent's map to the child's schema before it folds the child.
 
 - Where a dimension is added to an attribute's `dims`, the parent's rows of that attribute broadcast along it.
-- Where a dimension is added to `partial`, the fold splits each parent row that varies along it by the labels that its layer wrote there.
+- Where a dimension is added to `partial`, the fold splits each parent row that varies along it by the labels that its layer wrote there. For a dimension the rows hold through a multi-dimension's field, those are the field's labels.
 
 <figure class="diagram">
 --8<-- "docs/static/resolution-widen.svg"
