@@ -976,13 +976,14 @@ class Store:
         return manifest
 
     def _held(self, id: UUID) -> tuple[UUID] | None:
-        return self.workspace.con.execute(
+        rows = self.workspace.con.execute(
             _in(
                 self.workspace,
                 "SELECT id FROM {revisions} WHERE location = ? AND id = ?",
             ),
             [self.uri, id],
-        ).fetchone()
+        ).fetchall()
+        return rows[0] if rows else None
 
     def _cache_upward(self, id: UUID, read: Mapping[UUID, Manifest | None]) -> None:
         """Cache `id`'s manifest and each ancestor's not yet held, root first.
