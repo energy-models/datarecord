@@ -476,7 +476,7 @@ def schema(
         "connection": {"entity": "entity", "bus": "bus"}
     },
 ) -> Schema:
-    """A schema shaped like the PyPSA records most tests build on.
+    """A schema after the PyPSA records most tests build on.
 
     Defaults follow `PyPSA.to_datarecord` in the `entity` axis carrying the
     `ctype` property, which refers to the dimension `ctype` listing `TYPES`, and

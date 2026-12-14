@@ -11,6 +11,22 @@ All notable changes to datarecord are documented here. The format follows
 
 ## Unreleased
 
+### Changed
+
+- Breaking: the PyPSA tool writes `snapshot` as a multi-dimension over
+  `timestep` for a network without investment periods, as it does over
+  `(period, timestep)` for one with them, and writes the `timestep` axis.
+  Select and set a snapshot by `timestep=`; `snapshot=` is refused, as for any
+  multi-dimension, and rename a PyPSA series' `snapshot` index to `timestep`
+  before `set`. A store the PyPSA tool wrote before still builds; export the
+  built network again to rewrite it, as
+  `PyPSA.to_datarecord(PyPSA.build(old.record), con)` committed as a new root
+  (#205).
+- `select` keeping labels of a multi-dimension, such as `timestep=` on a
+  PyPSA `snapshot`, joins on its fields, so DuckDB filters the attribute's
+  rows in the scan as it does for a plain dimension. Selecting half the
+  snapshots of 17.5 million rows takes half the time it did.
+
 ### Fixed
 
 - `UnsupportedRecordError` says which tool cannot build from the record,

@@ -34,21 +34,23 @@ store = ws.store(tempfile.mkdtemp())
 
 n = pypsa.Network(snapshots=pd.date_range("2030-01-01", periods=3, freq="h"))
 root = store.commit(PyPSA.to_datarecord(n, ws.con), parent=None)
-print(root.record.dimensions["snapshot"].df())
+print(root.record.schema.over("snapshot"))
+print(root.record.dimensions["timestep"].df())
 print(list(root.record.schema.properties["entity"]))
 ```
 
 Check it:
 
 ```text
-             snapshot
+{'timestep': 'timestep'}
+             timestep
 0 2030-01-01 00:00:00
 1 2030-01-01 01:00:00
 2 2030-01-01 02:00:00
 ['ctype', 'carrier', 'sign', 'type']
 ```
 
-The root has the three snapshots, and every entity takes the four properties that PyPSA keeps on a component.
+The root has the three snapshots. Each is a tuple of its `timestep`, so you address a snapshot by `timestep=`. Every entity takes the four properties that PyPSA keeps on a component.
 
 ## The components
 
@@ -69,7 +71,7 @@ w.add(
 )
 w.set("p_nom", [100.0, 80.0], entity=["wind1", "gas1"])
 w.set("marginal_cost", 50.0, entity="gas1")
-w.set("p_max_pu", [0.9, 0.4, 0.1], entity="wind1", snapshot=list(n.snapshots))
+w.set("p_max_pu", [0.9, 0.4, 0.1], entity="wind1", timestep=list(n.snapshots))
 w.set("p_set", 60.0, entity="load1")
 print(PyPSA.verify(w).describe())
 ```
@@ -144,12 +146,12 @@ True
 `solved` is a child of `inputs`, and each result is an attribute like any other. Read the bus's price:
 
 ```python
-price = solved.record.attributes["marginal_price"].df()
-print(price[["bus", "snapshot", "value"]])
+price = solved.record.attributes["marginal_price"]
+print(price.project("bus, snapshot.timestep AS timestep, value").df())
 ```
 
 ```text
-     bus            snapshot  value
+     bus            timestep  value
 0  north 2030-01-01 00:00:00   -0.0
 1  north 2030-01-01 01:00:00   50.0
 2  north 2030-01-01 02:00:00   50.0
