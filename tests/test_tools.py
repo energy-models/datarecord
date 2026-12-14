@@ -24,7 +24,7 @@ from duckdb import DuckDBPyRelation
 
 from datarecord import Revision, Workspace
 from datarecord.schema.specs import Dimension, PropertySpec
-from datarecord.tools.base import Schema, UnsupportedRecordError
+from datarecord.tools.base import Requirements, Schema, UnsupportedRecordError
 from datarecord.tools.pypsa import (
     CTYPE,
     PyPSA,
@@ -636,6 +636,34 @@ def test_the_record_layer_imports_no_tool():
         "assert 'pypsa' not in sys.modules, sorted(sys.modules)"
     )
     assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
+
+
+@pytest.mark.parametrize(
+    ("found", "message"),
+    [
+        (
+            Requirements(attributes=frozenset({("Generator", "bus")})),
+            "missing attributes [('Generator', 'bus')]",
+        ),
+        (
+            Requirements(unsupported_dimensions=frozenset({"weather_year"})),
+            "unsupported dimensions ['weather_year']",
+        ),
+        (
+            Requirements(
+                dimensions=frozenset({"snapshot"}),
+                unsupported_dimensions=frozenset({"weather_year"}),
+            ),
+            "missing dimensions ['snapshot']; unsupported dimensions ['weather_year']",
+        ),
+    ],
+)
+def test_unsupported_record_error_keeps_missing_apart(found, message):
+    """The error words a `verify` result; `describe` stays neutral for a `requires` result too."""
+    assert str(UnsupportedRecordError("pypsa", found)) == (
+        f"the pypsa tool cannot build from this record: {message}"
+    )
+    assert "missing" not in found.describe(), "describe also summarises requires()"
 
 
 @pytest.fixture(scope="module")
@@ -3614,7 +3642,8 @@ class TestPyPSA:
         ).commit()
         missing = PyPSACollection.verify(revision.record)
         assert missing.unsupported_dimensions == set(own)
-        with pytest.raises(UnsupportedRecordError, match="unsupported dimensions"):
+        refused = "tool cannot build from this record: unsupported dimensions"
+        with pytest.raises(UnsupportedRecordError, match=refused):
             PyPSACollection.build(revision.record)
 
     @pytest.mark.parametrize(

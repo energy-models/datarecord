@@ -13,6 +13,9 @@ All notable changes to datarecord are documented here. The format follows
 
 ### Fixed
 
+- `UnsupportedRecordError` says which tool cannot build from the record,
+  and names what is missing as missing, apart from what is unsupported
+  (#214).
 - `WorkingRecord.set` aligns a sequence to its one list keyword when a
   property keyword such as `ctype="Generator"` also selects the labels, and
   stages it at each selected label. It counted the selected labels as a
