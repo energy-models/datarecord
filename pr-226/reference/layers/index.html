@@ -973,6 +973,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="partial">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-field-of-a-multi-dimension" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A field of a multi-dimension
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1518,6 +1535,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="partial">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-field-of-a-multi-dimension" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A field of a multi-dimension
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1721,9 +1755,10 @@ A read gives the same answers with or without those files.</p>
 <h2 id="partial"><code>partial</code><a class="headerlink" href="#partial" title="Permanent link">&para;</a></h2>
 <p><code>partial</code> is the set of dimensions, declared as <code>Schema.partial</code>, along which a layer overrides one value per label.
 Along any other dimension, a layer restates the whole extent of each map row it touches.
-The owner map assigns an attribute's values to a layer per map row. Its index is the attribute's dimensions that are in <code>partial</code>, with the attribute's name:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>index(attribute) = (attribute.dims ∩ partial, attribute)
+The owner map assigns an attribute's values to a layer per map row. Its index is each dimension in <code>partial</code> that is in the attribute's <code>dims</code>, or that is a plain field of a multi-dimension outside <code>partial</code> in its <code>dims</code> (<a href="#a-field-of-a-multi-dimension">a field of a multi-dimension</a>), with the attribute's name:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>index(attribute) = ((attribute.dims ∪ plain fields of its multi-dimensions outside partial) ∩ partial, attribute)
 </code></pre></div>
+<p><code>Schema.owned_per(attribute)</code> returns those dimensions.</p>
 <p>With <code>partial = {"entity"}</code>, <code>p_max_pu</code> over <code>entity</code> and <code>snapshot</code> has a map row per entity. The owner map assigns the snapshot series of each entity whole to one layer:</p>
 <figure class="diagram">
 <!--
@@ -1826,13 +1861,43 @@ SPDX-License-Identifier: CC-BY-4.0
 The read takes gas from the root, since the child writes no gas row, and wind from the child.
 A <a href="../editing/"><code>WorkingRecord</code></a> stages the rest of the series for you: <code>set("p_max_pu", 0.9, entity="wind", snapshot=1)</code> also stages wind's row at snapshot 0.</p>
 <ul>
-<li>A multi-dimension in <code>partial</code> is in the index as its struct column, so a layer overrides one tuple's value. With <code>connection</code> outside <code>partial</code>, a layer that changes one connection's <code>efficiency</code> restates every connection's.</li>
+<li>A multi-dimension in <code>partial</code> is in the index as its struct column, so a layer overrides one tuple's value. With <code>entity</code> in <code>partial</code> and <code>connection</code> outside it, a layer that changes one connection's <code>efficiency</code> restates that entity's connections.</li>
 <li>The owner map assigns a curve whole to one layer, because <code>breakpoint</code> is not in the index.</li>
 <li><code>partial</code> applies to attribute values alone. A layer that changes an axis restates the whole axis, whatever <code>partial</code> contains (<a href="#removing-labels">removing labels</a>).</li>
 <li>Only a property of a dimension in <code>partial</code> can be categorising (<a href="../data-model/">the data model</a>).</li>
 <li>The fold reads each layer under the schema in its own manifest, so a child may add a dimension to <code>partial</code> (<a href="../resolution/#a-wider-schema">a wider schema</a>).</li>
 </ul>
 <p>Under the PyPSA schema's <code>partial</code>, a layer overrides one bus's <code>v_nom</code> and restates every carrier's <code>co2_emissions</code>, because <code>carrier</code> is not in <code>partial</code>.</p>
+<h3 id="a-field-of-a-multi-dimension">A field of a multi-dimension<a class="headerlink" href="#a-field-of-a-multi-dimension" title="Permanent link">&para;</a></h3>
+<p>A field of a multi-dimension is <strong>plain</strong> when it has the name of the dimension it draws on, and <strong>aliased</strong> otherwise.
+A dimension in <code>partial</code> that is a plain field of a multi-dimension outside <code>partial</code> is in the index of each attribute over that multi-dimension.
+The map row's label is the label of that field.
+Here <code>snapshot</code> is over <code>period</code> and <code>timestep</code>, and <code>p</code> is over <code>entity</code> and <code>snapshot</code>:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="n">schema</span> <span class="o">=</span> <span class="n">Schema</span><span class="p">(</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>    <span class="n">dimensions</span><span class="o">=</span><span class="p">{</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>        <span class="s2">"entity"</span><span class="p">:</span> <span class="n">Dimension</span><span class="p">(</span><span class="n">dtype</span><span class="o">=</span><span class="s2">"str"</span><span class="p">),</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>        <span class="s2">"period"</span><span class="p">:</span> <span class="n">Dimension</span><span class="p">(</span><span class="n">dtype</span><span class="o">=</span><span class="s2">"int"</span><span class="p">),</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>        <span class="s2">"timestep"</span><span class="p">:</span> <span class="n">Dimension</span><span class="p">(</span><span class="n">dtype</span><span class="o">=</span><span class="s2">"int"</span><span class="p">),</span>
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>        <span class="s2">"snapshot"</span><span class="p">:</span> <span class="n">Dimension</span><span class="p">(</span><span class="n">over</span><span class="o">=</span><span class="p">[</span><span class="s2">"period"</span><span class="p">,</span> <span class="s2">"timestep"</span><span class="p">]),</span>
+<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>    <span class="p">},</span>
+<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>    <span class="n">attributes</span><span class="o">=</span><span class="p">{</span><span class="s2">"p"</span><span class="p">:</span> <span class="n">AttributeSpec</span><span class="p">(</span><span class="n">dtype</span><span class="o">=</span><span class="s2">"float"</span><span class="p">,</span> <span class="n">dims</span><span class="o">=</span><span class="p">{</span><span class="s2">"entity"</span><span class="p">,</span> <span class="s2">"snapshot"</span><span class="p">})},</span>
+<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a>    <span class="n">partial</span><span class="o">=</span><span class="p">{</span><span class="s2">"entity"</span><span class="p">,</span> <span class="s2">"period"</span><span class="p">},</span>
+<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a><span class="p">)</span>
+<a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a><span class="nb">print</span><span class="p">(</span><span class="nb">sorted</span><span class="p">(</span><span class="n">schema</span><span class="o">.</span><span class="n">owned_per</span><span class="p">(</span><span class="s2">"p"</span><span class="p">)))</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>['entity', 'period']
+</code></pre></div>
+<p>A layer owns <code>p</code> per entity and period, so a layer that re-solves 2050 writes 2050's series alone.
+A read takes every other period from the layers below.
+A <a href="../editing/"><code>WorkingRecord</code></a> edit at one snapshot of 2050 stages 2050's other snapshots as the record reads them, and stages no row of another period.</p>
+<ul>
+<li>A row that leaves the multi-dimension NULL leaves the field NULL, so the row covers every label of the dimension (<a href="../data-model/">the broadcast rule</a>).</li>
+<li>The fields of a multi-dimension in <code>partial</code> add nothing, since its whole tuple is in the index.</li>
+<li>An aliased field adds nothing to the index. With <code>branch</code> over <code>{bus0: bus, bus1: bus}</code> and <code>partial = {"bus"}</code>, the schema builds and <code>s_nom</code> over <code>branch</code> is not owned per bus, so a layer that changes one branch's <code>s_nom</code> restates every branch's.</li>
+<li>datarecord refuses an attribute over two multi-dimensions that have the same plain field in <code>partial</code>, as no one field decides which label a row covers. List one of them in <code>partial</code>:</li>
+</ul>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>the multi-dimensions ['snapshot', 'horizon'] each have the plain field 'period', a dimension in `partial`, so a row over both has no one label of 'period' to be owned by; list one of them in `partial` (https://energy-models.github.io/datarecord/reference/layers/#partial)
+</code></pre></div>
 <div class="admonition info">
 <p class="admonition-title">See also</p>
 <p><a href="../schema/">The schema page</a> lists the <code>partial</code> key and what it accepts.
@@ -1856,24 +1921,24 @@ It refuses any other type, naming the attribute, property or dimension and its d
 The writer refuses a file for an undeclared dimension or a <a href="../data-model/">dimension with <code>one_of</code></a>, and a file with a label twice.
 It refuses a column other than the dimension's column and the subject's declared properties.
 It also refuses a file with its parent's labels in a different order from the parent's, and a new label may sit anywhere:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>ValueError: dimensions/entity.parquet puts entity 'wind' out of its parent's order; a restatement keeps the order of the labels its parent holds and places a new one anywhere (https://energy-models.github.io/datarecord/reference/data-model/#dimensions-and-labels)
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>ValueError: dimensions/entity.parquet puts entity 'wind' out of its parent's order; a restatement keeps the order of the labels its parent holds and places a new one anywhere (https://energy-models.github.io/datarecord/reference/data-model/#dimensions-and-labels)
 </code></pre></div>
 <h3 id="labels">Labels<a class="headerlink" href="#labels" title="Permanent link">&para;</a></h3>
 <p>The labels and tuples in every row of a layer are on the layer's final axes.
 The final axis of a dimension is the layer's own file, or else the parent's resolved axis.
 The writer refuses an attribute row with a label or tuple outside the final axes.
 It refuses a multi-dimension's tuple that contains a label outside its field's final axis the same way:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>ValueError: attributes/p_max_pu.parquet names 'entity' labels ['coal'], which the layer's dimensions/entity.parquet does not hold; add them there or drop those rows (https://energy-models.github.io/datarecord/reference/layers/)
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>ValueError: attributes/p_max_pu.parquet names 'entity' labels ['coal'], which the layer's dimensions/entity.parquet does not hold; add them there or drop those rows (https://energy-models.github.io/datarecord/reference/layers/)
 </code></pre></div>
 <h3 id="layerdata"><code>LayerData</code><a class="headerlink" href="#layerdata" title="Permanent link">&para;</a></h3>
 <p><code>LayerData</code> is the protocol the writer reads: the rows of one layer, as pairs of an enumerator and a read.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="k">class</span><span class="w"> </span><span class="nc">LayerData</span><span class="p">(</span><span class="n">Protocol</span><span class="p">):</span>
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>    <span class="nd">@property</span>
-<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">schema</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Schema</span><span class="p">:</span> <span class="o">...</span>
-<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">axes</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">set</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span> <span class="o">...</span>
-<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">axis</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">dim</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">DuckDBPyRelation</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span> <span class="o">...</span>
-<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">attributes</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">set</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span> <span class="o">...</span>
-<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">attribute</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">DuckDBPyRelation</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span> <span class="o">...</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="k">class</span><span class="w"> </span><span class="nc">LayerData</span><span class="p">(</span><span class="n">Protocol</span><span class="p">):</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>    <span class="nd">@property</span>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">schema</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Schema</span><span class="p">:</span> <span class="o">...</span>
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">axes</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">set</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span> <span class="o">...</span>
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">axis</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">dim</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">DuckDBPyRelation</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span> <span class="o">...</span>
+<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">attributes</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">set</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span> <span class="o">...</span>
+<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">attribute</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">DuckDBPyRelation</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span> <span class="o">...</span>
 </code></pre></div>
 <p><code>axis</code> returns the rows of one axis file, and <code>attribute</code> the long rows of one attribute file.
 <code>Store.commit</code>, <code>Claim.commit</code> and <code>Workspace.write</code> also take a <a href="../record/"><code>RecordLike</code></a>, such as a framework object that a <a href="../tools/">tool</a> presents, and read its relations through these pairs.</p>
@@ -2051,7 +2116,7 @@ So where an ancestor left such a reference, the writer refuses the next layer th
 <h2 id="property-columns-a-layer-omits">Property columns a layer omits<a class="headerlink" href="#property-columns-a-layer-omits" title="Permanent link">&para;</a></h2>
 <p>When a layer writes an axis file without the column of a property its schema declares, the commit writes the parent's values into that column, by label.
 Here the parent's <code>snapshot</code> axis has a property <code>agg_3h</code>, the three-hour block of each snapshot, and <code>source</code> declares it but restates the axis without its column:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="n">child</span> <span class="o">=</span> <span class="n">store</span><span class="o">.</span><span class="n">commit</span><span class="p">(</span><span class="n">source</span><span class="p">,</span> <span class="n">parent</span><span class="o">=</span><span class="n">root</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="n">child</span> <span class="o">=</span> <span class="n">store</span><span class="o">.</span><span class="n">commit</span><span class="p">(</span><span class="n">source</span><span class="p">,</span> <span class="n">parent</span><span class="o">=</span><span class="n">root</span><span class="p">)</span>
 </code></pre></div>
 <figure class="diagram">
 <!--

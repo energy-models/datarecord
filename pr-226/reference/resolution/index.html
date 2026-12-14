@@ -1812,7 +1812,7 @@ SPDX-License-Identifier: CC-BY-4.0
 </ul>
 <h2 id="the-owner-map">The owner map<a class="headerlink" href="#the-owner-map" title="Permanent link">&para;</a></h2>
 <p>The owner map is the fold's result: per attribute, each map row a layer wrote and the layer the map assigns it to.
-Its index is the attribute's dimensions in <a href="../layers/#partial"><code>partial</code></a> and the attribute's name.
+Its index is each dimension in <a href="../layers/#partial"><code>partial</code></a> that is in the attribute's <code>dims</code>, or that is a <a href="../layers/#a-field-of-a-multi-dimension">plain field</a> of a multi-dimension outside <code>partial</code> in its <code>dims</code>, and the attribute's name.
 The map contains no values, so its size does not depend on the length of a series or a curve.</p>
 <table>
 <thead>
@@ -1824,7 +1824,7 @@ The map contains no values, so its size does not depend on the length of a serie
 <tbody>
 <tr>
 <td>one per dimension in <code>partial</code></td>
-<td>the map row's label, or NULL where the row leaves the dimension NULL. A multi-dimension is one struct column</td>
+<td>the map row's label, or NULL where the row leaves the dimension NULL. A multi-dimension is one struct column. A dimension in the index as a plain field has the field's label</td>
 </tr>
 <tr>
 <td><code>attribute</code></td>
@@ -2294,12 +2294,14 @@ SPDX-License-Identifier: CC-BY-4.0
 </figure>
 
 <p>The child writes no <code>p_max_pu</code> file, yet the read drops the root's row at snapshot 2 and returns its other two rows.</p>
-<p>With <code>connection</code> outside <code>partial</code>, a connection attribute's index is the attribute's name alone.
+<p>With <code>connection</code> outside <code>partial</code>, a connection attribute's index is <code>entity</code>, as <code>connection</code>'s plain field, and the attribute's name.
 Removing a tuple then removes its values at read, as it does for a multi-dimension in <code>partial</code> at the fold.</p>
 <h2 id="a-dimension-outside-partial">A dimension outside <code>partial</code><a class="headerlink" href="#a-dimension-outside-partial" title="Permanent link">&para;</a></h2>
 <p>A crossing along a dimension outside <code>partial</code> has no index column for an overlap row to set.
 A <code>WorkingRecord</code> settles such a crossing as it stages.
-Where a staged row leaves the dimension NULL over a parent row that sets it, the commit also writes the value along the parent's labels.</p>
+Where a staged row leaves the dimension NULL over a parent row that sets it, the commit also writes the value along the parent's labels.
+Where the index has a dimension as a plain field of a multi-dimension, a <code>WorkingRecord</code> restates the multi-dimension only within the labels of the field it touches.
+With <code>partial = {"entity", "period"}</code>, an edit of <code>p</code> at one snapshot of 2050 carries 2050's other snapshots from the layer below, and does not restate 2030 (<a href="../layers/#a-field-of-a-multi-dimension">a field of a multi-dimension</a>).</p>
 <figure class="diagram">
 <!--
 SPDX-FileCopyrightText: datarecord contributors
@@ -2406,7 +2408,7 @@ A child's schema may be wider than its parent's where the change passes <a href=
 The fold then extends the parent's map to the child's schema before it folds the child.</p>
 <ul>
 <li>Where a dimension is added to an attribute's <code>dims</code>, the parent's rows of that attribute broadcast along it.</li>
-<li>Where a dimension is added to <code>partial</code>, the fold splits each parent row that varies along it by the labels that its layer wrote there.</li>
+<li>Where a dimension is added to <code>partial</code>, the fold splits each parent row that varies along it by the labels that its layer wrote there. For a dimension in the index as a plain field, those are the field's labels.</li>
 </ul>
 <figure class="diagram">
 <!--

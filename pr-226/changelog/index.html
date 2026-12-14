@@ -13,7 +13,7 @@
         <link rel="canonical" href="https://energy-models.github.io/datarecord/pr-226/changelog/">
       
       
-        <link rel="prev" href="../development/proposals/dep-0040-a-commit-keeps-its-parents-properties/">
+        <link rel="prev" href="../development/proposals/dep-0043-partial-names-a-field-of-a-multi-dimension/">
       
       
       
@@ -1267,6 +1267,19 @@ SPDX-License-Identifier: CC-BY-4.0
   PyPSA <code>snapshot</code>, joins on its fields, so DuckDB filters the attribute's
   rows in the scan as it does for a plain dimension. Selecting half the
   snapshots of 17.5 million rows takes half the time it did.</li>
+<li>Breaking: a dimension in <code>partial</code> sets the ownership of an attribute over a
+  multi-dimension outside <code>partial</code> that has the dimension as a plain field, a
+  field with the name of the dimension it draws on. With <code>snapshot</code> over
+  <code>period</code> and <code>timestep</code> and <code>partial = {"entity", "period"}</code>, a layer owns
+  <code>p</code> over <code>snapshot</code> per entity and period, so a layer that re-solves 2050
+  writes 2050's series alone, and a <code>WorkingRecord</code> edit at one snapshot
+  stages that period's other snapshots and no other period. A schema with an
+  attribute over two multi-dimensions that have the same plain field in
+  <code>partial</code> is refused. An attribute is not owned per a dimension that
+  only aliased fields draw on, such as <code>bus</code> of <code>branch</code> over
+  <code>{bus0: bus, bus1: bus}</code>. A store whose schema has a plain field in <code>partial</code> and its
+  multi-dimension outside it, such as <code>entity</code> in <code>partial</code> with <code>connection</code>
+  outside it, no longer reads; export it again.</li>
 </ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
@@ -2241,7 +2254,7 @@ SPDX-License-Identifier: CC-BY-4.0
       <nav class="md-footer__inner md-grid" aria-label="Footer" >
         
           
-          <a href="../development/proposals/dep-0040-a-commit-keeps-its-parents-properties/" class="md-footer__link md-footer__link--prev" aria-label="Previous: DEP 40: a commit keeps its parent&#39;s properties">
+          <a href="../development/proposals/dep-0043-partial-names-a-field-of-a-multi-dimension/" class="md-footer__link md-footer__link--prev" aria-label="Previous: DEP 43: `partial` applies through a field of a multi-dimension">
             <div class="md-footer__button md-icon">
               
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
@@ -2251,7 +2264,7 @@ SPDX-License-Identifier: CC-BY-4.0
                 Previous
               </span>
               <div class="md-ellipsis">
-                DEP 40: a commit keeps its parent's properties
+                DEP 43: `partial` applies through a field of a multi-dimension
               </div>
             </div>
           </a>
