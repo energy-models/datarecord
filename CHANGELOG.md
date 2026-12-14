@@ -13,6 +13,12 @@ All notable changes to datarecord are documented here. The format follows
 
 ### Fixed
 
+- `WorkingRecord.set` aligns a sequence to its one list keyword when a
+  property keyword such as `ctype="Generator"` also selects the labels, and
+  stages it at each selected label. It counted the selected labels as a
+  second list keyword and refused the call. A sequence beside a property
+  keyword alone is now refused, where it aligned to the selected labels in
+  no declared order.
 - A revision whose layer declares an attribute its parent's schema lacks
   reads in a new workspace. The fold raised a `KeyError` for that attribute
   unless the workspace already held a fold of the parent (#209).
