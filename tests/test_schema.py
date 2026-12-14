@@ -114,31 +114,40 @@ def test_a_partial_dimension_owns_through_a_field(partial, owned):
     assert s.owned_per("p") == frozenset(owned)
 
 
-def test_two_multi_dimensions_over_one_partial_dimension_are_refused():
-    """A row over two multi-dimensions with a field over `period` has no one label of `period`."""
+def test_two_multi_dimensions_with_one_plain_partial_field_are_refused():
+    """A row over two multi-dimensions with the plain field `period` has no one label of `period`."""
     with pytest.raises(
-        ValidationError, match="each have a field over the `partial` dimension 'period'"
+        ValidationError, match="each have the plain field 'period', a dimension in"
     ):
         _periods({"entity", "period"}, {"entity", "snapshot", "stage"})
     assert _periods(
         {"entity", "period", "stage"}, {"entity", "snapshot", "stage"}
     ).owned_per("p") == frozenset({"entity", "period", "stage"}), (
-        "`stage` in `partial` leaves `snapshot` the one field over `period`"
+        "`stage` in `partial` leaves `snapshot` the one with the plain field `period`"
     )
 
 
-def test_a_multi_dimension_with_two_fields_over_a_partial_dimension_owns_none():
-    """A branch over `bus0` and `bus1` holds no one label of `bus`, so `bus` in `partial` does not own `s`."""
+@pytest.mark.parametrize(
+    ("over", "owned"),
+    [
+        ({"bus0": "bus", "bus1": "bus"}, {"entity"}),
+        ({"node": "bus"}, {"entity"}),
+        ({"bus": "bus", "bus1": "bus"}, {"entity", "bus"}),
+    ],
+    ids=["two-aliased-fields", "one-aliased-field", "a-plain-and-an-aliased-field"],
+)
+def test_only_a_plain_field_owns(over, owned):
+    """`bus` in `partial` owns `s` through a field named `bus`, however many fields draw on it."""
     s = Schema(
         dimensions={
             "entity": Dimension(dtype="str"),
             "bus": Dimension(dtype="str"),
-            "branch": Dimension(over={"bus0": "bus", "bus1": "bus"}),
+            "branch": Dimension(over=over),
         },
         attributes={"s": AttributeSpec(dtype="float", dims={"entity", "branch"})},
         partial={"entity", "bus"},
     )
-    assert s.owned_per("s") == frozenset({"entity"})
+    assert s.owned_per("s") == frozenset(owned)
 
 
 def test_partial_dimensions_is_the_union_over_attributes():

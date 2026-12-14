@@ -97,7 +97,7 @@ def _tagged(
 ) -> DuckDBPyRelation:
     """Layer `layer`'s attribute rows `rel`, padded to `schema`'s dimensions and cast, as `_flags` reads them, `kept` beside.
 
-    A `partial` dimension `rel` reaches through a multi-dimension's field takes
+    A `partial` dimension `rel` reaches through a multi-dimension's plain field takes
     that field's label (`Schema.index_column`).
     """
     drawn = {
