@@ -740,7 +740,9 @@ def _series_frame(
             )
         )
         for batch in placed.to_arrow_reader():
-            pos, column, value = (a.to_numpy() for a in batch.columns)
+            pos, column, value = (
+                a.to_numpy(zero_copy_only=False) for a in batch.columns
+            )
             wide[pos - 1, slot[column]] = value
     return pd.DataFrame(
         wide, index=snapshots.index, columns=static_index[present - 1], copy=False
