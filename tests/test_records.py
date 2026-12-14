@@ -463,7 +463,7 @@ def test_a_layer_owning_enum_periods_through_a_field_reads_them(store):
         )
         revision = store.commit(staged)
     assert _resolved(revision) == {(p, t): 1.0 for p in periods for t in TIMESTEPS}, (
-        "the layer's span of `period` holds both labels it owns"
+        "the read returns both periods the layer owns"
     )
 
 
