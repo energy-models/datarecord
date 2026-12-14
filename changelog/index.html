@@ -1250,11 +1250,20 @@ SPDX-License-Identifier: CC-BY-4.0
   component of its own type, naming the type, the attribute and the columns.
   A column named like another type's component was written onto that
   component, and one naming nothing failed only at the write.</li>
-<li><code>PyPSA.build</code> refuses a record whose rows of an attribute name several
-  labels of a dim PyPSA's registry declares it without, such as a generator's</li>
 <li><code>PyPSA.build</code> on a selection narrowed to one period takes about as long as
   on the whole record. <code>select</code> holds the labels it keeps in memory, so
   DuckDB no longer parses them again as SQL text for every attribute.</li>
+<li><code>PyPSA.build</code> adds a type's custom columns in the schema's order, the order
+  the network held them in, on every call. It took the order from <code>flags()</code>,
+  which differs from call to call.</li>
+<li><code>PyPSA.build</code> needs about the memory of the series frames it returns,
+  rather than several times it. It scatters the rows into each frame batch
+  by batch and no longer copies the frame, and DuckDB now hashes the small
+  snapshot and column lookups rather than the rows. The full-resolution
+  Europe network builds in 11 GB instead of about 40 GB.</li>
+<li>The PyPSA tool's melted series carry an exact row estimate, no longer one
+  row per entity, so a join with them hashes the smaller side rather than
+  running out of memory on a full-resolution network.</li>
 </ul>
 <h2 id="v010a3-2026-12-01">v0.1.0a3 (2026-12-01)<a class="headerlink" href="#v010a3-2026-12-01" title="Permanent link">&para;</a></h2>
 <h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
