@@ -917,6 +917,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#changed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#fixed" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -945,7 +956,7 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#changed" class="md-nav__link">
+  <a href="#changed_1" class="md-nav__link">
     <span class="md-ellipsis">
       
         Changed
@@ -995,7 +1006,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#changed_1" class="md-nav__link">
+  <a href="#changed_2" class="md-nav__link">
     <span class="md-ellipsis">
       
         Changed
@@ -1079,6 +1090,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#changed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#fixed" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1107,7 +1129,7 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#changed" class="md-nav__link">
+  <a href="#changed_1" class="md-nav__link">
     <span class="md-ellipsis">
       
         Changed
@@ -1157,7 +1179,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#changed_1" class="md-nav__link">
+  <a href="#changed_2" class="md-nav__link">
     <span class="md-ellipsis">
       
         Changed
@@ -1230,6 +1252,22 @@ SPDX-License-Identifier: CC-BY-4.0
 <p>All notable changes to datarecord are documented here. The format follows
 <a href="https://keepachangelog.com/en/1.1.0/">Keep a Changelog</a>.</p>
 <h2 id="unreleased">Unreleased<a class="headerlink" href="#unreleased" title="Permanent link">&para;</a></h2>
+<h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Breaking: the PyPSA tool writes <code>snapshot</code> as a multi-dimension over
+  <code>timestep</code> for a network without investment periods, as it does over
+  <code>(period, timestep)</code> for one with them, and writes the <code>timestep</code> axis.
+  Select and set a snapshot by <code>timestep=</code>; <code>snapshot=</code> is refused, as for any
+  multi-dimension, and rename a PyPSA series' <code>snapshot</code> index to <code>timestep</code>
+  before <code>set</code>. A store the PyPSA tool wrote before still builds; export the
+  built network again to rewrite it, as
+  <code>PyPSA.to_datarecord(PyPSA.build(old.record), con)</code> committed as a new root
+  (#205).</li>
+<li><code>select</code> keeping labels of a multi-dimension, such as <code>timestep=</code> on a
+  PyPSA <code>snapshot</code>, joins on its fields, so DuckDB filters the attribute's
+  rows in the scan as it does for a plain dimension. Selecting half the
+  snapshots of 17.5 million rows takes half the time it did.</li>
+</ul>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
 <li><code>UnsupportedRecordError</code> says which tool cannot build from the record,
@@ -1266,7 +1304,7 @@ SPDX-License-Identifier: CC-BY-4.0
   running out of memory on a full-resolution network.</li>
 </ul>
 <h2 id="v010a3-2026-12-01">v0.1.0a3 (2026-12-01)<a class="headerlink" href="#v010a3-2026-12-01" title="Permanent link">&para;</a></h2>
-<h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
+<h3 id="changed_1">Changed<a class="headerlink" href="#changed_1" title="Permanent link">&para;</a></h3>
 <ul>
 <li>Breaking: the PyPSA tool writes each GlobalConstraint as a label of the
   dimension <code>global_constraint</code>, no longer of <code>entity</code>, and <code>GlobalConstraint</code>
@@ -1605,7 +1643,7 @@ SPDX-License-Identifier: CC-BY-4.0
 <li><code>Record.prepare()</code> creates and commits a record's shared fold tables, so
   later reads are safe inside a transaction that may roll back.</li>
 </ul>
-<h3 id="changed_1">Changed<a class="headerlink" href="#changed_1" title="Permanent link">&para;</a></h3>
+<h3 id="changed_2">Changed<a class="headerlink" href="#changed_2" title="Permanent link">&para;</a></h3>
 <ul>
 <li>datarecord depends on the released mathspec 0.5.0a1 from PyPI, in place of
   a pinned git commit.</li>

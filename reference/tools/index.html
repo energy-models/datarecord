@@ -2025,11 +2025,11 @@ Their <code>schema</code> is empty, because the record's names are PyPSA's.</p>
 </tr>
 <tr>
 <td><code>snapshot</code></td>
-<td>a timestamp, or a multi-dimension over <code>(period, timestep)</code> if multi-period</td>
+<td>a multi-dimension over <code>(timestep,)</code>, or <code>(period, timestep)</code> if multi-period</td>
 </tr>
 <tr>
 <td><code>timestep</code>, <code>period</code>, <code>scenario</code></td>
-<td>a timestep, an investment period by its year, a scenario</td>
+<td>a point in time; an investment period by its year; a scenario</td>
 </tr>
 </tbody>
 </table>
@@ -2342,10 +2342,12 @@ It raises for a custom column on a Shape, or named <code>shape_…</code>, <code
 <code>verify</code> lists each left-out <code>(type, attribute)</code> in <code>ignored</code>.
 <code>build</code> also leaves out an <code>entity</code> property that a type does not take, and <code>verify</code> does not list it.</p>
 <h3 id="snapshots-and-weightings">Snapshots and weightings<a class="headerlink" href="#snapshots-and-weightings" title="Permanent link">&para;</a></h3>
-<p>A single-period <code>snapshot</code> is a <code>datetime</code> dimension.
-A multi-period <code>snapshot</code> is a multi-dimension over <code>(period, timestep)</code>, where <code>timestep</code> has each timestep once.
-<code>build</code> rebuilds PyPSA's index from the tuples in axis order.
-<a href="../editing/#set"><code>set</code></a> takes a multi-period snapshot by <code>period</code> and <code>timestep</code> together, and refuses one alone.</p>
+<p><code>snapshot</code> is always a multi-dimension: over <code>(timestep,)</code> for a network without investment periods, and over <code>(period, timestep)</code> for one with them.
+<code>timestep</code> is a <code>datetime</code> dimension with each timestep once.
+<code>build</code> rebuilds PyPSA's index from the tuples in axis order: a <code>DatetimeIndex</code> named <code>snapshot</code>, or a <code>MultiIndex</code> of <code>period</code> and <code>timestep</code>.
+<a href="../selecting/"><code>select</code></a> and <a href="../editing/#set"><code>set</code></a> address a snapshot by <code>timestep=</code>, beside <code>period=</code> in a multi-period record, and refuse <code>snapshot=</code>.
+<code>set</code> takes a multi-period snapshot by <code>period</code> and <code>timestep</code> together, and refuses one alone.
+PyPSA names a single-period series index <code>snapshot</code>, so rename it to <code>timestep</code> before <code>set</code>, such as <code>n.generators_t.p_max_pu["g"].rename_axis("timestep")</code>.</p>
 <table>
 <thead>
 <tr>
@@ -2408,7 +2410,7 @@ It also raises for an <code>idx</code> that names no label its type writes, and 
 <td>a <code>PyPSACollection</code> build</td>
 </tr>
 <tr>
-<td>another dimension, such as <code>snapshot</code> or <code>bus</code></td>
+<td>another dimension, such as <code>timestep</code> or <code>bus</code></td>
 <td>refused</td>
 <td>the network at those labels</td>
 </tr>
