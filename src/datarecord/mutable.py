@@ -1010,10 +1010,12 @@ class WorkingRecord(Record):
                         f"; {narrowing} narrow the tuples of {sorted(tuples)} instead"
                     )
                 selected = sorted(listed.keys() - given)
-                if selected:
+                if not aligned and len(selected) == 1:
+                    (dim,) = selected
+                    props = ", ".join(f"`{p}`" for p in sorted(asked - labels.keys()))
                     msg += (
-                        f"; to align to the labels {sorted(asked - labels.keys())} "
-                        f"select, give them as a list for {selected}"
+                        f"; {props} selects `{dim}` labels in no fixed order, so "
+                        f"give them as `{dim}=[...]` to pair each value with one"
                     )
                 raise ValueError(msg)
             (field,) = aligned

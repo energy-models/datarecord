@@ -210,8 +210,8 @@ def test_a_sequence_refusal_points_a_property_keyword_to_its_dimension(record):
     staged = WorkingRecord(record)
     with pytest.raises(
         ValueError,
-        match=r"to align to the labels \['ctype'\] select, give them as a list for "
-        r"\['entity'\]",
+        match=r"given none; `ctype` selects `entity` labels in no fixed order, so "
+        r"give them as `entity=\[\.\.\.\]` to pair each value with one",
     ):
         staged.set("p_max_pu", [0.5], ctype="Generator")
 
