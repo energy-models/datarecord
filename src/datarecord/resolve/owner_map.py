@@ -899,13 +899,14 @@ def _fold_onto(
 def _layer_owner_map_rows(
     source: LayerSource, attributes: Iterable[str]
 ) -> dict[Shape, DuckDBPyRelation]:
-    """`source`'s owner-map rows of `attributes`, one relation per shape under its schema, none for a shape it holds no row of.
+    """`source`'s owner-map rows of `attributes`, one relation per shape under its schema, none for a shape it holds no row of nor for a name its schema lacks.
 
     The rows a layer keeps (`LayerSource.owner_map_rows`) where it keeps them, else
     aggregated from its rows, read at once per shape.
     """
     schema, owned = source.schema, {}
-    for shape, names in shapes(schema, attributes).items():
+    declared = (a for a in attributes if a in schema.attributes)
+    for shape, names in shapes(schema, declared).items():
         rel = source.owner_map_rows(shape, names)
         if rel is None and (rows := source.rows(names)) is not None:
             rel = owner_map_rows(rows, schema, source.layer_id, shape)

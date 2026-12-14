@@ -370,6 +370,30 @@ def test_a_staged_read_folds_an_attribute_a_lower_schema_lacks(parent):
     }, "the root's rows, one restated"
 
 
+def test_a_new_workspace_folds_an_attribute_a_lower_schema_lacks(store):
+    """A child declares and writes only `extra`, which its unmaterialised root's schema lacks; a new workspace folds both layers from scratch (#209).
+
+    Notes
+    -----
+    - [extending the map to a wider schema](https://energy-models.github.io/datarecord/reference/resolution/#a-wider-schema)
+    """
+    layer = empty_root(store, schema())
+    write_component(layer, "Generator", [{"entity": "gas"}])
+    write_attribute(layer, "p_nom", [{"entity": "gas", "value": 2.0}])
+    root = layer.commit()
+    layer = empty_child(root, widened(root.manifest.schema, "extra"))
+    write_attribute(layer, "extra", [{"entity": "gas", "value": 1.0}])
+    child = layer.commit()
+
+    fresh = Workspace()
+    try:
+        record = fresh.store(store.uri).revision(child.id).record
+        assert broadcast(record, "extra", "entity") == {("gas",): 1.0}
+        assert broadcast(record, "p_nom", "entity") == {("gas",): 2.0}
+    finally:
+        fresh.close()
+
+
 def _largest_intermediate(store, rel):
     """The most rows any operator produced while DuckDB executed `rel`."""
     profile = json.loads(
