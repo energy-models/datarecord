@@ -36,6 +36,11 @@ All notable changes to datarecord are documented here. The format follows
 - `PyPSA.build` on a selection narrowed to one period takes about as long as
   on the whole record. `select` holds the labels it keeps in memory, so
   DuckDB no longer parses them again as SQL text for every attribute.
+- `PyPSA.build` needs about the memory of the series frames it returns,
+  rather than several times it. It scatters the rows into each frame batch
+  by batch and no longer copies the frame, and DuckDB now hashes the small
+  snapshot and column lookups rather than the rows. The full-resolution
+  Europe network builds in 11 GB instead of about 40 GB.
 
 ## v0.1.0a3 (2026-12-01)
 
