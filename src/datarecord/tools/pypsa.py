@@ -1735,10 +1735,18 @@ def _dense(
 ) -> pd.DataFrame:
     """`frame`, one member's series of `attr`, over `columns`: an entity it holds no series of at its static value, one it lacks at NaN."""
     held = columns[columns.isin(part.static.index)]
-    wide = frame.reindex(columns=held)
-    if attr in part.static.columns:
-        wide = wide.fillna(part.static[attr].reindex(held))
-    return wide.reindex(columns=columns)
+    static = (
+        part.static[attr]
+        if attr in part.static.columns
+        else pd.Series(np.nan, index=held)
+    )
+    fill = static.reindex(columns).to_numpy(dtype=float)
+    frame = frame.loc[:, frame.columns.isin(held)]
+    at = columns.get_indexer(frame.columns)
+    values = frame.to_numpy(dtype=float)
+    wide = np.full((len(frame), len(columns)), fill)
+    wide[:, at] = np.where(np.isnan(values), fill[at], values)
+    return pd.DataFrame(wide, index=frame.index, columns=columns, copy=False)
 
 
 def _over_periods(

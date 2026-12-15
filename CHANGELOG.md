@@ -9,6 +9,15 @@ SPDX-License-Identifier: CC-BY-4.0
 All notable changes to datarecord are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+
+- The PyPSA tool merges a collection of per-period networks faster: it fills
+  each member's series from its static values in one pass, not column by
+  column. On 8760 snapshots of 6000 stochastic components the fill takes about
+  a third of the time it did (#227).
+
 ## v0.1.0a4 (2026-12-14)
 
 ### Changed
