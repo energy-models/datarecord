@@ -40,6 +40,15 @@ All notable changes to datarecord are documented here. The format follows
   multi-dimension outside it, such as `entity` in `partial` with `connection`
   outside it, no longer reads; export it again.
 
+### Added
+
+- `PyPSA.plan(record)` returns a `NetworkPlan`, the network as DuckDB
+  relations before it is built. `network(series=False)` builds it without
+  series values, and `series`, `holders` and `snapshot_keys` read a series
+  without building it. `PyPSACollection.plans` returns a plan per member, and
+  `PyPSA.attribute_of` and `PyPSA.column_of` map a PyPSA column to its
+  attribute and port and back. `build` is `plan(record).network()`.
+
 ### Fixed
 
 - `UnsupportedRecordError` says which tool cannot build from the record,
