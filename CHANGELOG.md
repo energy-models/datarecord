@@ -9,13 +9,18 @@ SPDX-License-Identifier: CC-BY-4.0
 All notable changes to datarecord are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## v0.1.0a4 (2026-12-14)
+## Unreleased
 
 ### Changed
 
 - Breaking: a schema refuses a name that mathspec reserves, such as `sum`,
-  `count`, `inf` or `and`, because an expression cannot write it. datarecord
+  `count`, `position` or `and`, because an expression cannot write it. datarecord
   needs mathspec 0.5.0a2, and imports with it again.
+
+## v0.1.0a4 (2026-12-14)
+
+### Changed
+
 - Breaking: the PyPSA tool writes `snapshot` as a multi-dimension over
   `timestep` for a network without investment periods, as it does over
   `(period, timestep)` for one with them, and writes the `timestep` axis.

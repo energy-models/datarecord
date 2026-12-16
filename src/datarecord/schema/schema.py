@@ -126,7 +126,7 @@ def _misnamed(name: str) -> str | None:
     if not is_name(name):
         return (
             "is not a name: use only ASCII letters, digits and `_`, starting with a letter, "
-            "and no reserved word or operator of mathspec, such as `and`, `inf` or `sum`"
+            "and no reserved word or operator of mathspec, such as `and`, `not` or `sum`"
         )
     if name.lower() in RESERVED:
         return f"is `{name.lower()}`, a column datarecord writes into every record"

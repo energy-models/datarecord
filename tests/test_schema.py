@@ -1006,7 +1006,7 @@ WRITTEN = {
     "a.b": "is not a name",
     "sum": "no reserved word or operator",
     "count": "no reserved word or operator",
-    "inf": "no reserved word or operator",
+    "position": "no reserved word or operator",
     "AND": "no reserved word or operator",
 }
 
@@ -1022,7 +1022,7 @@ WRITTEN = {
         ("a.b", "dim"),
         ("sum", "dim"),
         ("count", "attribute"),
-        ("inf", "field"),
+        ("position", "field"),
         ("AND", "dim"),
     ],
 )
