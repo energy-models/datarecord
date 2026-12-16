@@ -9,6 +9,12 @@ SPDX-License-Identifier: CC-BY-4.0
 All notable changes to datarecord are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+
+- `mathspec` is capped at 0.5.0a1, the newest release the suite passed on.
+
 ## v0.1.0a4 (2026-12-14)
 
 ### Changed
