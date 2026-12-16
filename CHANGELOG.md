@@ -9,6 +9,20 @@ SPDX-License-Identifier: CC-BY-4.0
 All notable changes to datarecord are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+
+- Reading an attribute whose rows in one layer set different dimensions in
+  `partial` ranks only the rows that can meet at one coordinate, found from
+  the owner map. It ranked every row of such a layer. Reading four such
+  attributes with 15.9 million rows takes 1 CPU second instead of 34.
+- Breaking: a read no longer fails on every duplicate row in a layer whose
+  rows set different dimensions in `partial`, only on one where two map rows
+  meet. `store.commit` and `Workspace.write` still refuse every duplicate, so
+  this affects only a layer that another tool wrote, and edits staged in a
+  `WorkingRecord` until you commit them.
+
 ## v0.1.0a4 (2026-12-14)
 
 ### Changed

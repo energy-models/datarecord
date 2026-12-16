@@ -126,6 +126,7 @@ A layer may contain rows of one attribute that set different dimensions in `part
 The child above is one: its `(gas, NULL)`, `(NULL, high)` and `(gas, high)` all apply at `(gas, high)`.
 At such a coordinate the read keeps the layer's row that leaves no dimension NULL that another row there sets.
 Where no row does, the read fails, naming the attribute and the coordinate.
+`store.commit` refuses a layer with two rows at the same labels. A read does not check every row for that again, so it may return both rows of a layer that another tool wrote, or of edits not yet committed.
 A curve is kept or dropped whole.
 
 !!! info "See also"
