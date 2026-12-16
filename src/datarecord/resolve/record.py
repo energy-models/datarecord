@@ -1040,7 +1040,9 @@ class Record:
         A `ReadPlan` over the owning layers' rows, the attribute's map rows
         and the dead labels of its columns outside `partial`, or a
         `NoRowsPlan` where no layer holds a row of `attribute`. The
-        workspace keeps each plan's template.
+        workspace keeps each plan's template. Above the frozen layers the map
+        rows are a fold, which DuckDB computes once: the plan reads them in
+        every branch, and inlined it would plan the fold again in each.
 
         Raises
         ------
@@ -1069,7 +1071,8 @@ class Record:
             om = fold.owners(attribute)
             dead = fold.axes.dead
         held = {c: dead[c] for c in plan.outside_index if c in dead}
-        return templates.memoize(plan).bind(
+        once = {"om"} if self._fixed else ()
+        return templates.memoize(plan, once=once).bind(
             values=union_all_by_name(layers), om=om, dead=held
         )
 
