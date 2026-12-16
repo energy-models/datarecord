@@ -9,6 +9,13 @@ SPDX-License-Identifier: CC-BY-4.0
 All notable changes to datarecord are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+
+- Breaking: `WorkingRecord.set` refuses two values of an attribute at the same
+  labels in one call, which only `store.commit` did.
+
 ## v0.1.0a4 (2026-12-14)
 
 ### Changed

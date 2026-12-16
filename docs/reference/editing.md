@@ -213,6 +213,7 @@ They raise on:
 - a value of a property that refers to a dimension and is no label of it, NULL excepted
 - a label or frame column whose type does not fit its dtype
 - a sequence whose length differs from its keyword's
+- two values of an attribute at the same labels in one call
 
 ```text
 `set('p_nom', ...)` names 'entity' labels ['coal'], which the staged axis does not hold; `add` them first (https://energy-models.github.io/datarecord/reference/editing/#validation)

@@ -1867,6 +1867,32 @@ def test_one_call_spans_component_types(staged):
     assert got["Manchester Wind"] == got["DC link"] == 150.0, "a scalar at every label"
 
 
+@pytest.mark.parametrize(
+    ("value", "keywords"),
+    [
+        pytest.param(
+            pd.DataFrame({"entity": ["Manchester Wind"] * 2, "value": [1.0, 2.0]}),
+            {},
+            id="frame",
+        ),
+        pytest.param(
+            pd.DataFrame({"entity": [None, None], "value": [1.0, 2.0]}),
+            {},
+            id="frame-every-entity",
+        ),
+        pytest.param([1.0, 2.0], {"entity": ["Manchester Wind"] * 2}, id="sequence"),
+    ],
+)
+def test_a_set_of_two_values_at_the_same_labels_is_refused(staged, value, keywords):
+    """No rule picks one of them, so the edit is refused as `commit` would refuse the layer."""
+    before = _rows(staged.attributes["p_nom"])
+    with pytest.raises(ValueError, match=r"`set\('p_nom', \.\.\.\)` holds 2 rows at"):
+        staged.set("p_nom", value, **keywords)
+    assert _rows(staged.attributes["p_nom"]) == before, (
+        "the refused edit staged nothing"
+    )
+
+
 def test_a_set_refused_after_it_staged_leaves_the_staging_tables_as_they_were(staged):
     """`set` stages its rows before it refuses two of them that cross.
 

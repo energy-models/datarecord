@@ -144,6 +144,13 @@ def _twin(rel: DuckDBPyRelation, columns: Sequence[str]) -> tuple | None:
     return None
 
 
+SAME_DIMENSIONS = (
+    "they name the same dimensions, so neither is the more specific there. Keep "
+    "one of them (https://energy-models.github.io/datarecord/reference/data-model/#the-broadcast-rule)"
+)
+"""Why `refuse_twice` refuses two rows of an attribute, as its `why`."""
+
+
 def refuse_twice(
     rel: DuckDBPyRelation,
     columns: Sequence[str],

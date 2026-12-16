@@ -56,7 +56,7 @@ from datarecord.duck import (
     union_all_by_name,
 )
 from datarecord.protocols import RecordLike
-from datarecord.resolve.axes import refuse_unheld
+from datarecord.resolve.axes import SAME_DIMENSIONS, refuse_twice, refuse_unheld
 from datarecord.resolve.fold import Fold
 from datarecord.resolve.owner_map_rows import Shape, owner_map_rows, shape_of
 from datarecord.resolve.record import Record, _empty_long, _PerCursor
@@ -938,8 +938,9 @@ class WorkingRecord(Record):
             list, a property keyword whose dimension the attribute does not reach
             through exactly one keyword, or that is given beside that
             keyword, a frame column the schema does not
-            declare for `name`, or a frame column or label whose type
-            does not fit its dtype, timestamps with a time zone among them.
+            declare for `name`, a frame column or label whose type
+            does not fit its dtype, timestamps with a time zone among them, or
+            two values of an attribute at the same labels.
 
         Notes
         -----
@@ -1467,6 +1468,7 @@ class WorkingRecord(Record):
         )
         call = f"`set({attribute!r}, ...)`"
         refuse_unheld(shaped, self.schema, own_dims, self._held, call, staged=True)
+        refuse_twice(shaped, [*own_dims, "breakpoint"], call, SAME_DIMENSIONS)
         self._insert(
             shaped,
             table,
