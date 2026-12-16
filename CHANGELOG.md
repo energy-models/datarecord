@@ -9,7 +9,7 @@ SPDX-License-Identifier: CC-BY-4.0
 All notable changes to datarecord are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## v0.1.0a4 (2026-12-14)
 
 ### Changed
 
@@ -29,6 +29,19 @@ All notable changes to datarecord are documented here. The format follows
   PyPSA `snapshot`, joins on its fields, so DuckDB filters the attribute's
   rows in the scan as it does for a plain dimension. Selecting half the
   snapshots of 17.5 million rows takes half the time it did.
+- Breaking: a dimension in `partial` sets the ownership of an attribute over a
+  multi-dimension outside `partial` that has the dimension as a plain field, a
+  field with the name of the dimension it draws on. With `snapshot` over
+  `period` and `timestep` and `partial = {"entity", "period"}`, a layer owns
+  `p` over `snapshot` per entity and period, so a layer that re-solves 2050
+  writes 2050's series alone, and a `WorkingRecord` edit at one snapshot
+  stages that period's other snapshots and no other period. A schema with an
+  attribute over two multi-dimensions that have the same plain field in
+  `partial` is refused. An attribute is not owned per a dimension that
+  only aliased fields draw on, such as `bus` of `branch` over
+  `{bus0: bus, bus1: bus}`. A store whose schema has a plain field in `partial` and its
+  multi-dimension outside it, such as `entity` in `partial` with `connection`
+  outside it, no longer reads; export it again.
 
 ### Fixed
 

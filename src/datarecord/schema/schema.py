@@ -23,7 +23,7 @@ import hashlib
 import json
 import operator
 import threading
-from collections.abc import Callable, Container, Iterable, Mapping
+from collections.abc import Callable, Collection, Container, Iterable, Mapping
 from functools import cached_property, reduce, wraps
 from typing import Any, Concatenate, Self, cast
 
@@ -299,6 +299,9 @@ class Schema(_Declared):
             if unknown:
                 msg = f"`partial` names undeclared dimensions {unknown}"
                 raise ValueError(msg)
+            for attr_spec in self.attributes.values():
+                for dim in self.partial_dimensions:
+                    self.index_column(dim, attr_spec.dims)
         return self
 
     def _categorized_by(self, name: str, what: str) -> tuple[str, str]:
@@ -934,7 +937,8 @@ class Schema(_Declared):
 
         Derived rather than declared: `AttributeSpec.dims` says which axes the
         attribute may vary over, `partial_dimensions` the owner map's index (the
-        `partial` dimensions), and ownership is their intersection. Along a
+        `partial` dimensions), and ownership is each of the latter its rows hold
+        a label of, as a column or a multi-dimension's plain field (`index_column`). Along a
         dimension in `dims` but not the owner map's index - a value axis outside `partial`,
         like `timestep` - a patch to one of its values restates the
         attribute's entire extent along it (`_outside_partial`).
@@ -947,7 +951,58 @@ class Schema(_Declared):
         spec = self.attributes.get(attribute)
         if spec is None:
             return frozenset()
-        return spec.dims & set(self.partial_dimensions)
+        return frozenset(
+            d for d in self.partial_dimensions if self.index_column(d, spec.dims)
+        )
+
+    def index_column(
+        self, dim: str, columns: Collection[str]
+    ) -> tuple[str, str | None] | None:
+        """Where rows carrying `columns` hold their label of the `partial` dimension `dim`.
+
+        `(dim, None)` where they carry `dim` itself, `(multi, dim)` where they
+        carry a multi-dimension outside `partial` with the plain field `dim`,
+        `None` where they hold no label of it, which the owner map reads as
+        every label. A field is plain when it has the name of the dimension it
+        draws on, and aliased otherwise: a branch over `bus0` and `bus1`, or a
+        multi-dimension over `{node: bus}`, has no plain field `bus` and counts
+        as holding no label of it.
+
+        Raises
+        ------
+        ValueError
+            If several multi-dimensions among `columns` have the plain field `dim`.
+
+        Notes
+        -----
+        - [partial](https://energy-models.github.io/datarecord/reference/layers/#partial)
+        - [multi-dimensions](https://energy-models.github.io/datarecord/reference/data-model/#multi-dimensions)
+        """
+        if dim in columns:
+            return dim, None
+        partial = set(self.partial_dimensions)
+        drawn = [
+            (m, dim)
+            for m in self.multi_dimensions
+            if m in columns and m not in partial and self.over(m).get(dim) == dim
+        ]
+        if len(drawn) > 1:
+            msg = (
+                f"the multi-dimensions {[m for m, _ in drawn]} each have the plain field "
+                f"{dim!r}, a dimension in `partial`, so a row over both has no one "
+                f"label of {dim!r} to be owned by; list one of them in `partial` "
+                f"(https://energy-models.github.io/datarecord/reference/layers/#partial)"
+            )
+            raise ValueError(msg)
+        return drawn[0] if drawn else None
+
+    def index_label(self, dim: str, columns: Collection[str]) -> Expression:
+        """The label of the `partial` dimension `dim` a row carrying `columns` holds, as `index_column` finds it, typed NULL where it holds none."""
+        found = self.index_column(dim, columns)
+        if found is None:
+            return lit(None).cast(self.column_type(dim) or sqltypes.VARCHAR)
+        column, field = found
+        return col(column) if field is None else col(column)[field]
 
     @property
     def partial_dimensions(self) -> tuple[str, ...]:

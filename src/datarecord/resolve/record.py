@@ -290,6 +290,9 @@ class ReadPlan:
     firsts
         Per dimension of `over`, a multi-dimension's first field or None, as
         `_label_of` takes it.
+    drawn
+        Per dimension of `over` the rows reach through a multi-dimension's
+        field, that multi-dimension and field (`Schema.index_column`).
     outside_index
         The columns outside `partial`, whose rows naming a dead label the read
         drops (`_living`).
@@ -307,6 +310,7 @@ class ReadPlan:
     dims: tuple[str, ...]
     over: tuple[str, ...]
     firsts: tuple[tuple[str, str | None], ...]
+    drawn: tuple[tuple[str, str, str], ...]
     outside_index: tuple[str, ...]
     ways: tuple[tuple[str, tuple[bool, ...]], ...]
     contested: bool
@@ -327,12 +331,19 @@ class ReadPlan:
         columns = schema.long_columns_for(attribute)
         dims = schema.dimensions_of(attribute)
         index = schema.partial_dimensions
-        over = tuple(d for d in index if d in dims)
+        owned = schema.owned_per(attribute)
+        over = tuple(d for d in index if d in owned)
+        drawn = []
+        for d in over:
+            found = schema.index_column(d, dims)
+            if found is not None and found[1] is not None:
+                drawn.append((d, found[0], found[1]))
         return cls(
             columns=columns,
             dims=dims,
             over=over,
             firsts=tuple((d, next(iter(schema.over(d)), None)) for d in over),
+            drawn=tuple(drawn),
             outside_index=tuple(c for c in columns if c not in index),
             ways=tuple(owners.ways.items()),
             contested=owners.contested,
@@ -357,6 +368,10 @@ class ReadPlan:
         - [resolving a relation](https://energy-models.github.io/datarecord/reference/resolution/#reading-an-attribute)
         """
         stored = _as_stored(om, self.over)
+        if self.drawn:
+            values = values.project(
+                star(), *(col(m)[f].alias(d) for d, m, f in self.drawn)
+            )
         joined = partial(
             _joined,
             values,
