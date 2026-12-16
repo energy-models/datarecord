@@ -134,6 +134,7 @@ w.edits.attribute("p_max_pu").order("entity, snapshot").fetchall()
 ```
 
 `gas` at snapshot 1 is 0.7, the later value, so the order of two edits sets a value and never makes an edit fail.
+Where several rows of one `set` meet a staged row at one coordinate, the added row has the value of the most specific of them.
 
 A `set` of one value along a dimension outside [`partial`](layers.md#partial) also stages the map row's other values, as the record reads them.
 `w.set("p_max_pu", series, entity="gas")` with a series over snapshots 0 and 1 stages snapshot 2 as well, at the 1.0 that `gas` read before.
@@ -214,6 +215,7 @@ They raise on:
 - a label or frame column whose type does not fit its dtype
 - a sequence whose length differs from its keyword's
 - two values of an attribute at the same labels in one call
+- two rows of one call that each leave NULL a dimension the other sets and cover a common coordinate, where no row of the call sets both
 
 ```text
 `set('p_nom', ...)` names 'entity' labels ['coal'], which the staged axis does not hold; `add` them first (https://energy-models.github.io/datarecord/reference/editing/#validation)

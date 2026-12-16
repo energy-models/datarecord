@@ -1469,6 +1469,7 @@ class WorkingRecord(Record):
         call = f"`set({attribute!r}, ...)`"
         refuse_unheld(shaped, self.schema, own_dims, self._held, call, staged=True)
         refuse_twice(shaped, [*own_dims, "breakpoint"], call, SAME_DIMENSIONS)
+        self._refuse_crossing(attribute, shaped)
         self._insert(
             shaped,
             table,
@@ -1480,7 +1481,7 @@ class WorkingRecord(Record):
         )
         self._complete_outside_partial(attribute, table)
         self._overwrite_crossing(attribute, shaped, table)
-        self._refuse_crossing(attribute)
+        self._refuse_crossing(attribute, self._collapsed_attribute(attribute))
 
     def _overwrite_crossing(
         self, attribute: str, rows: DuckDBPyRelation, table: str
@@ -1492,7 +1493,9 @@ class WorkingRecord(Record):
         so it is the more specific at the coordinates the two share. `rows`
         is what the `set` staged, and an earlier row is any other of
         `attribute`'s staged rows. A staged row already naming both keeps its
-        value, being the more specific.
+        value, being the more specific. Of several `rows` meeting at one
+        coordinate the one naming the most dimensions gives the value: no two
+        of them cross unsettled (`_refuse_crossing`), so it is unique.
 
         Notes
         -----
@@ -1530,10 +1533,11 @@ class WorkingRecord(Record):
                 met.project(
                     *(coalesce(col("r", c), col("e", c)).alias(c) for c in dims),
                     *(col("r", c) for c in ("attribute", "breakpoint", "value")),
+                    lit(len(row_pattern)).alias("_named"),
                 )
             )
         meets = (
-            reduce(DuckDBPyRelation.union, parts)
+            _most_named(reduce(DuckDBPyRelation.union, parts), dims, rows.columns)
             .distinct()
             .set_alias("m")
             .join(
@@ -1545,11 +1549,13 @@ class WorkingRecord(Record):
         with scratch_table(self.con, meets) as snapshot:
             self._insert(snapshot, table, {})
 
-    def _refuse_crossing(self, attribute: str) -> None:
-        """Refuse two staged rows of `attribute` that cross where no staged row names both.
+    def _refuse_crossing(self, attribute: str, rel: DuckDBPyRelation) -> None:
+        """Refuse two rows of `rel` that cross where no row of it names both.
 
-        The staged layer's rows are then those of a layer the writer accepts,
-        so the fold settles them as it does a written layer's.
+        Run on the rows of one `set` before they are staged, as a row
+        `_overwrite_crossing` stages can name both and hide the pair, and on
+        the staged rows after. Those are then the rows of a layer the writer
+        accepts, so the fold settles them as it does a written layer's.
 
         Raises
         ------
@@ -1561,7 +1567,6 @@ class WorkingRecord(Record):
         - [the broadcast rule](https://energy-models.github.io/datarecord/reference/data-model/#the-broadcast-rule)
         - [crossing rows](https://energy-models.github.io/datarecord/reference/resolution/#crossing-rows)
         """
-        rel = self._collapsed_attribute(attribute)
         dims = self.schema.dimensions_of(attribute)
         for a, b, meets in unsettled(rel, dims):
             row = meets.limit(1).fetchall()
