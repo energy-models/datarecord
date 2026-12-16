@@ -1306,6 +1306,56 @@ def test_a_frame_staging_two_rows_neither_more_specific_is_refused(axes):
     )
 
 
+@pytest.mark.parametrize("reverse", [False, True], ids=["broad-first", "broad-last"])
+def test_the_more_specific_row_of_a_set_wins_where_two_cross_one_staged_row(
+    axes, reverse
+):
+    """Both rows of the frame cross the earlier row at one coordinate, which is staged once.
+
+    Notes
+    -----
+    - [the broadcast rule](https://energy-models.github.io/datarecord/reference/data-model/#the-broadcast-rule)
+    """
+    staged = _rows_staged(
+        axes, [{"scenario": "x", "snapshot": _T, "value": 1.0}], "p_nom"
+    )
+    rows = [("a", None, 2.0), ("a", "x", 3.0)]
+    frame = pd.DataFrame(
+        rows[::-1] if reverse else rows, columns=["entity", "scenario", "value"]
+    )
+    staged.set("p_nom", frame)
+    held = staged.edits.attribute("p_nom").project("entity, scenario, snapshot, value")
+    assert sorted(held.filter("entity = 'a' AND snapshot IS NOT NULL").fetchall()) == [
+        ("a", "x", _T, 3.0)
+    ], "staged once, from the more specific row"
+    committed = axes.store.commit(staged).record
+    assert broadcast(committed, "p_nom", *_THREE_DIMS)[("a", "x", _T)] == 3.0
+
+
+def test_a_staged_row_does_not_hide_two_crossing_rows_of_one_set(axes):
+    """The earlier row crosses one of the two where they meet, and settles nothing between them.
+
+    Notes
+    -----
+    - [the broadcast rule](https://energy-models.github.io/datarecord/reference/data-model/#the-broadcast-rule)
+    """
+    staged = _rows_staged(axes, [{"scenario": "x", "value": 1.0}], "p_nom")
+    before = staged.edits.attribute("p_nom").fetchall()
+    frame = pd.DataFrame(
+        {
+            "entity": ["a", "a"],
+            "scenario": [None, "x"],
+            "snapshot": [_T, None],
+            "value": [2.0, 3.0],
+        }
+    )
+    with pytest.raises(ValueError, match="no staged row names"):
+        staged.set("p_nom", frame)
+    assert staged.edits.attribute("p_nom").fetchall() == before, (
+        "the refused edit stages nothing"
+    )
+
+
 _ONE_LABEL = [{"entity": "a", "value": 1.0}, {"entity": "a", "value": 2.0}]
 
 

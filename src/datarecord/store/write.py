@@ -28,6 +28,7 @@ from duckdb import StarExpression as star
 from datarecord.duck import anchored, as_relation, fn, null_safe, write_parquet
 from datarecord.protocols import LayerData, RecordLike, Relations
 from datarecord.resolve.axes import (
+    SAME_DIMENSIONS,
     Axes,
     one_of_axis,
     refuse_one_of_file,
@@ -348,8 +349,7 @@ def _refuse_unordered(rel: DuckDBPyRelation, attribute: str, schema: Schema) -> 
         rel,
         [*dims, "breakpoint"],
         f"attributes/{attribute}.parquet",
-        "they name the same dimensions, so neither is the more specific there. Keep "
-        "one of them (https://energy-models.github.io/datarecord/reference/data-model/#the-broadcast-rule)",
+        SAME_DIMENSIONS,
     )
     for a, b, meets in unsettled(rel, dims):
         rows = meets.limit(1).fetchall()
