@@ -1503,27 +1503,27 @@ class WorkingRecord(Record):
         if not dims:
             return
         staged = self._collapsed_attribute(attribute)
+        crossing = [
+            (row_pattern, staged_pattern)
+            for row_pattern in null_patterns(rows, dims)
+            for staged_pattern in null_patterns(staged, dims)
+            if not (row_pattern <= staged_pattern or staged_pattern <= row_pattern)
+        ]
+        if not crossing:
+            return
         earlier = (
             staged.set_alias("s")
             .join(rows.set_alias("r"), null_safe("s", "r", dims), how="anti")
             .project(*map(col, dims))
             .distinct()
         )
-        crossing = [
-            (row_pattern, earlier_pattern)
-            for row_pattern in null_patterns(rows, dims)
-            for earlier_pattern in null_patterns(earlier, dims)
-            if not (row_pattern <= earlier_pattern or earlier_pattern <= row_pattern)
-        ]
-        if not crossing:
-            return
         parts = []
-        for row_pattern, earlier_pattern in crossing:
-            shared = row_pattern & earlier_pattern
+        for row_pattern, staged_pattern in crossing:
+            shared = row_pattern & staged_pattern
             on = [col("r", c) == col("e", c) for c in dims if c in shared]
             met = join_on(
                 rows.filter(has_pattern(dims, row_pattern)).set_alias("r"),
-                earlier.filter(has_pattern(dims, earlier_pattern)).set_alias("e"),
+                earlier.filter(has_pattern(dims, staged_pattern)).set_alias("e"),
                 on,
             )
             parts.append(
