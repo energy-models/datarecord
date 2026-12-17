@@ -1314,6 +1314,18 @@ SPDX-License-Identifier: CC-BY-4.0
   over a multi-period <code>base</code> holds the network's periods alone. <code>build</code> fills
   a series at the snapshots no row sets from the component's static value.</li>
 <li><code>mathspec</code> is capped at 0.5.0a1, the newest release the suite passed on.</li>
+<li>Reading an attribute whose rows in one layer set different dimensions in
+  <code>partial</code> ranks only the rows that can meet at one coordinate, found from
+  the owner map. It ranked every row of such a layer. Reading four such
+  attributes with 15.9 million rows takes 1 CPU second instead of 34.</li>
+<li>Breaking: a read no longer fails on every duplicate row in a layer whose
+  rows set different dimensions in <code>partial</code>, only on one where two map rows
+  meet. <code>store.commit</code> and <code>Workspace.write</code> still refuse every duplicate, so
+  this affects only a layer that another tool wrote, and edits staged in a
+  <code>WorkingRecord</code> until you commit them.</li>
+<li>Reading an attribute of a <code>WorkingRecord</code> computes its owner map once,
+  where DuckDB planned it again for each way a row may leave a dimension NULL.
+  The read takes about a third less time to plan.</li>
 </ul>
 <h2 id="v010a4-2026-12-14">v0.1.0a4 (2026-12-14)<a class="headerlink" href="#v010a4-2026-12-14" title="Permanent link">&para;</a></h2>
 <h3 id="changed_1">Changed<a class="headerlink" href="#changed_1" title="Permanent link">&para;</a></h3>

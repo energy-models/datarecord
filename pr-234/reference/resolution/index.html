@@ -2162,6 +2162,7 @@ An attribute that no layer wrote is an empty relation, typed as declared, and th
 The child above is one: its <code>(gas, NULL)</code>, <code>(NULL, high)</code> and <code>(gas, high)</code> all apply at <code>(gas, high)</code>.
 At such a coordinate the read keeps the layer's row that leaves no dimension NULL that another row there sets.
 Where no row does, the read fails, naming the attribute and the coordinate.
+<code>store.commit</code> refuses a layer with two rows at the same labels. A read does not check every row for that again, so it may return both rows of a layer that another tool wrote, or of edits not yet committed.
 A curve is kept or dropped whole.</p>
 <div class="admonition info">
 <p class="admonition-title">See also</p>
