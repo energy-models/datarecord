@@ -394,6 +394,19 @@ def multiperiod_solved(ac_dc, layout):
     return n
 
 
+def _periods_of(layer) -> set:
+    """The periods of the snapshots at which `layer` writes a series."""
+    return {
+        period
+        for name, rows in layer.attributes.items()
+        if "snapshot" in rows.columns
+        for (period,) in rows.filter("snapshot IS NOT NULL")
+        .project("snapshot.period")
+        .distinct()
+        .fetchall()
+    }
+
+
 def _myopic(n) -> dict[int, pypsa.Network]:
     """`n` split into one network per investment period, as a myopic solve writes it."""
     periods = n.snapshots.get_level_values("period")
@@ -3128,6 +3141,84 @@ class TestPyPSA:
                 series.where(~changed, 0.5),
                 check_index_type=False,
             )
+
+    @pytest.mark.parametrize("multiperiod", ["repeated"], indirect=True)
+    @pytest.mark.parametrize(
+        ("attr", "labels", "elsewhere"),
+        [
+            pytest.param("p_max_pu", {}, 0.8, id="static"),
+            pytest.param("p", {"port": 0}, 0.0, id="default"),
+        ],
+    )
+    def test_a_series_of_one_period_builds_the_static_value_at_the_others(
+        self, multiperiod_revision, multiperiod_built, attr, labels, elsewhere
+    ):
+        """A series set at 2040 alone builds at 2030 the static value of the layer below, or the default where PyPSA keeps no static column, and leaves every other generator's series as it was.
+
+        Notes
+        -----
+        - [a field of a multi-dimension](https://energy-models.github.io/datarecord/reference/layers/#a-field-of-a-multi-dimension)
+        """
+        from datarecord.mutable import WorkingRecord
+
+        store = multiperiod_revision.store
+        static = WorkingRecord(multiperiod_revision.record)
+        static.set("p_max_pu", 0.8, entity="Manchester Gas")
+        record = store.commit(static).record
+        in_2040 = (
+            record.dimensions["snapshot"]
+            .filter("snapshot.period = 2040")
+            .project("snapshot, 0.5 AS value")
+        )
+        series = WorkingRecord(record)
+        series.set(attr, in_2040, entity="Manchester Gas", **labels)
+        built = PyPSA.build(store.commit(series).record)
+        dynamic = built.c.Generator.dynamic[attr]
+        values = dynamic["Manchester Gas"]
+        assert values.groupby(level=0).agg(set).to_dict() == {
+            2030: {elsewhere},
+            2040: {0.5},
+        }, "2040 from its series, 2030 from the static value"
+        others = dynamic.drop(columns="Manchester Gas")
+        default = built.c.Generator.defaults.at[attr, "default"]
+        before = multiperiod_built.c.Generator.dynamic[attr]
+        pd.testing.assert_frame_equal(
+            others, before.reindex(columns=others.columns, fill_value=default)
+        )
+
+    @pytest.mark.slow
+    @pytest.mark.parametrize("partial", [{"period"}, set()], ids=["tool", "older"])
+    def test_a_period_re_solved_over_results_writes_that_period_alone(
+        self, tmp_path, multiperiod, multiperiod_solved, partial
+    ):
+        """A re-solve of 2040 over both periods' results writes 2040's series alone, and a build takes 2030's from below, also over a store whose schema lacks `period` in `partial`.
+
+        Notes
+        -----
+        - [writing results](https://energy-models.github.io/datarecord/reference/tools/#writing-results)
+        """
+        workspace = Workspace()
+        exported = PyPSA.to_datarecord(multiperiod, workspace.con)
+        kept = (set(exported.schema.partial or ()) - {"period"}) | partial
+        # the export is frozen; this fills its cached `schema` as an older tool wrote it
+        object.__setattr__(
+            exported, "schema", exported.schema.model_copy(update={"partial": kept})
+        )
+        root = workspace.store(str(tmp_path)).commit(exported, parent=None)
+        solved = _results_over(root, multiperiod_solved)
+        members = _myopic(multiperiod_solved)
+        generators = members[2040].c.Generator
+        generators.dynamic["p"] = generators.dynamic["p"] + 1.0
+        layer = PyPSA.to_datarecord(
+            members[2040], solved.record.con, results_only=True, base=solved.record
+        )
+        assert _periods_of(layer) == {2040}, (
+            "the layer holds the re-solved period alone"
+        )
+        built = PyPSA.build(solved.store.commit(layer, parent=solved).record)
+        for period, n in members.items():
+            _assert_dispatch_at(built, n, period)
+        workspace.close()
 
     @pytest.mark.slow
     def test_a_myopic_solve_writes_the_results_of_one_solve(

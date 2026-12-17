@@ -82,10 +82,6 @@ PyPSA's `partial` includes `bus` so that a layer can patch one bus's `v_nom`, an
 
 The PyPSA tool keeps a port's bus in the property `connection.bus`, so `remove` refuses a bus while a connection is at it ([layers](../reference/layers.md#removing-labels)). You remove those connections first ([tools](../reference/tools.md#ports)). A removal that cascades through a property referring to the dimension would do both in one call, as a removed label already takes the tuples that contain it.
 
-### May `partial` name a field of a multi-dimension?
-
-`partial` may name a multi-dimension whole. A layer overrides an attribute one value per label along each dimension in both its `dims` and `partial` ([layers](../reference/layers.md#partial)). So `period` in `partial` does not apply to a series over `snapshot`, the multi-dimension over `(period, timestep)`. A per-period, myopic re-solve then restates the whole series, every other period's values included ([tools](../reference/tools.md#writing-results)). With a field in `partial`, `p`'s index would be `(attribute, connection, period)`, and the re-solve would restate its own period's series alone. The cost is a wider index on every read of every attribute over `snapshot`.
-
 ### Do selector keywords need a qualified form?
 
 `set` refuses a bare selector keyword that is the name of a property of two dimensions that one attribute is indexed over ([editing](../reference/editing.md)). The only way to say which is meant is to set per dimension.

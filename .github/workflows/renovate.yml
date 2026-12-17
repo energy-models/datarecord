@@ -2,9 +2,9 @@
 #
 # SPDX-License-Identifier: MIT
 
-# DuckDB is capped at the newest release the suite passed on, since `register`
-# calls its private `_create_view` and `_render`. Renovate raises the cap in
-# both manifests once a release is 7 days old, as `renovate.json5` sets out.
+# DuckDB and mathspec are capped at the newest release the suite passed on, since
+# datarecord uses private names of both. Renovate raises a cap in both manifests,
+# for DuckDB once a release is 7 days old, as `renovate.json5` sets out.
 # It runs under an app token, so its pull request starts `ci.yml`; a pull
 # request opened with GITHUB_TOKEN would start no workflow.
 name: Renovate
@@ -47,5 +47,5 @@ jobs:
           RENOVATE_REPOSITORIES: ${{ github.repository }}
           RENOVATE_ONBOARDING: "false"
           RENOVATE_ALLOWED_UNSAFE_EXECUTIONS: '["pixi"]'
-          RENOVATE_ALLOWED_COMMANDS: '["^pixi update --no-install duckdb python-duckdb$"]'
+          RENOVATE_ALLOWED_COMMANDS: '["^pixi update --no-install duckdb python-duckdb$", "^pixi update --no-install mathspec$"]'
         run: npx --yes renovate@44.198.0

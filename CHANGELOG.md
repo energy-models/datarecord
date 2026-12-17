@@ -13,6 +13,10 @@ All notable changes to datarecord are documented here. The format follows
 
 ### Changed
 
+- Breaking: the PyPSA tool lists `period` in `partial`, and a results layer
+  over a multi-period `base` holds the network's periods alone. `build` fills
+  a series at the snapshots no row sets from the component's static value.
+- `mathspec` is capped at 0.5.0a1, the newest release the suite passed on.
 - Reading an attribute whose rows in one layer set different dimensions in
   `partial` ranks only the rows that can meet at one coordinate, found from
   the owner map. It ranked every row of such a layer. Reading four such

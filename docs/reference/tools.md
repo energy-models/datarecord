@@ -113,7 +113,8 @@ Their `schema` is empty, because the record's names are PyPSA's.
 | `line_type`, `transformer_type` | every registry input of the type                                 |
 | `connection`                    | `bus`                                                            |
 
-`partial` is `{"entity", "bus", "global_constraint", "port", "scenario", "connection"}`.
+`partial` is `{"entity", "bus", "global_constraint", "port", "scenario", "connection", "period"}`.
+`period` is a field of `snapshot`, so a layer owns a series per entity and period ([a field of a multi-dimension](layers.md#a-field-of-a-multi-dimension)).
 `to_datarecord` writes no axis of `ctype`, since a dimension with `one_of` lists its labels.
 Its `port` axis lists ports 0 and 1, which PyPSA's registry declares, and any further port a connection has, in ascending order.
 So you can add a component's connections at ports 0 and 1 without adding a port first.
@@ -244,6 +245,9 @@ A row with `entity` NULL applies to every entity, so `set("p_max_pu", 0.9)` appl
 [`select`](selecting.md) and [`set`](editing.md#set) address a snapshot by `timestep=`, beside `period=` in a multi-period record, and refuse `snapshot=`.
 `set` takes a multi-period snapshot by `period` and `timestep` together, and refuses one alone.
 PyPSA names a single-period series index `snapshot`, so rename it to `timestep` before `set`, such as `n.generators_t.p_max_pu["g"].rename_axis("timestep")`.
+One period's series and another period's static value may come from different layers.
+`build` gives a series the component's static value at each snapshot that no row sets, or the default where PyPSA keeps no static value of the attribute, such as `p`.
+A NaN in a series is written as a row with a NULL value, and `build` gives it back as NaN.
 
 | Attribute                                                                                    | Over       |
 | -------------------------------------------------------------------------------------------- | ---------- |
@@ -323,6 +327,8 @@ solved = store.commit(results, parent=inputs)
 - The layer has the results and the intermediate results they need, at their defaults too. It has no input, shape or standard type.
 - A result of `base` that the solve does not write again is NULL, at the scenarios, buses, global constraints, entities and connections the network has.
 - A series is written at the network's snapshots, and `base`'s values stand at the others.
+- Over a multi-period `base`, the layer holds the network's periods alone, and a read takes the other periods' series from `base`.
+  Its schema lists `period` in `partial`, also where `base`'s schema does not.
 - Over a multi-period `base`, a result such as `p_nom_opt` is written for the entities active in the network's periods.
 - Over a selection, [`lift`](selecting.md#lift) puts each row back at the squeezed labels.
 - The layer restates the `sub_network` axis with the solve's SubNetworks, empty where the solve has none. It writes no such axis where neither the solve nor `base` has one.

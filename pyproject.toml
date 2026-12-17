@@ -30,7 +30,8 @@ dependencies = [
   # private `_create_view` and `_render`. Renovate raises the cap.
   "duckdb>=2.0.0,<=2.0.1",
   "pydantic>=2.12",
-  "mathspec>=0.5.0a1",
+  # Capped likewise: `schema.py` imports the private `_expression_parser`.
+  "mathspec>=0.5.0a1,<=0.5.0a1",
 ]
 
 [project.optional-dependencies]
