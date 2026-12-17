@@ -28,7 +28,8 @@ duckdb = ">=2.0.0,<=2.0.1"
 pydantic = ">=2.12"
 
 [pypi-dependencies]
-mathspec = ">=0.5.0a1"
+# Capped likewise: `schema.py` imports the private `_expression_parser`.
+mathspec = ">=0.5.0a1,<=0.5.0a1"
 
 [feature.test.dependencies]
 pytest = "*"

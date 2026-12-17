@@ -2,7 +2,8 @@
 //
 // SPDX-License-Identifier: MIT
 
-// Renovate only raises the DuckDB cap: Dependabot keeps the actions current.
+// Renovate only raises the DuckDB and mathspec caps: Dependabot keeps the
+// actions current.
 // `widen` keeps the lower bound, so `pixi lock` keeps the locked release, and
 // `pixi update` moves the lock to the new cap for CI to test.
 {
@@ -24,6 +25,19 @@
       internalChecksFilter: "none",
       postUpgradeTasks: {
         commands: ["pixi update --no-install duckdb python-duckdb"],
+        fileFilters: ["pixi.lock"],
+        executionMode: "branch",
+      },
+    },
+    // No release age, as `pixi.toml` exempts mathspec from its cooldown.
+    {
+      matchPackageNames: ["mathspec"],
+      enabled: true,
+      groupName: "mathspec",
+      labels: ["dependencies"],
+      rangeStrategy: "widen",
+      postUpgradeTasks: {
+        commands: ["pixi update --no-install mathspec"],
         fileFilters: ["pixi.lock"],
         executionMode: "branch",
       },
