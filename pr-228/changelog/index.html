@@ -1310,6 +1310,10 @@ SPDX-License-Identifier: CC-BY-4.0
 <h2 id="unreleased">[Unreleased]<a class="headerlink" href="#unreleased" title="Permanent link">&para;</a></h2>
 <h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
 <ul>
+<li>Breaking: the PyPSA tool lists <code>period</code> in <code>partial</code>, and a results layer
+  over a multi-period <code>base</code> holds the network's periods alone. <code>build</code> fills
+  a series at the snapshots no row sets from the component's static value.</li>
+<li><code>mathspec</code> is capped at 0.5.0a1, the newest release the suite passed on.</li>
 <li>Reading an attribute whose rows in one layer set different dimensions in
   <code>partial</code> ranks only the rows that can meet at one coordinate, found from
   the owner map. It ranked every row of such a layer. Reading four such

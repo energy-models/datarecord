@@ -1181,17 +1181,6 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#may-partial-name-a-field-of-a-multi-dimension" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        May partial name a field of a multi-dimension?
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
   <a href="#do-selector-keywords-need-a-qualified-form" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1842,17 +1831,6 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#may-partial-name-a-field-of-a-multi-dimension" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        May partial name a field of a multi-dimension?
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
   <a href="#do-selector-keywords-need-a-qualified-form" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2225,8 +2203,6 @@ SPDX-License-Identifier: CC-BY-4.0
 <p>PyPSA's <code>partial</code> includes <code>bus</code> so that a layer can patch one bus's <code>v_nom</code>, and every read scans every <code>partial</code> dimension in the owner map's index (<a href="../layers/">layers</a>). Measuring it on a record the size of PyPSA-Eur would settle it.</p>
 <h3 id="should-removing-a-bus-remove-the-connections-at-it">Should removing a bus remove the connections at it?<a class="headerlink" href="#should-removing-a-bus-remove-the-connections-at-it" title="Permanent link">&para;</a></h3>
 <p>The PyPSA tool keeps a port's bus in the property <code>connection.bus</code>, so <code>remove</code> refuses a bus while a connection is at it (<a href="../../reference/layers/#removing-labels">layers</a>). You remove those connections first (<a href="../../reference/tools/#ports">tools</a>). A removal that cascades through a property referring to the dimension would do both in one call, as a removed label already takes the tuples that contain it.</p>
-<h3 id="may-partial-name-a-field-of-a-multi-dimension">May <code>partial</code> name a field of a multi-dimension?<a class="headerlink" href="#may-partial-name-a-field-of-a-multi-dimension" title="Permanent link">&para;</a></h3>
-<p><code>partial</code> may name a multi-dimension whole. A layer overrides an attribute one value per label along each dimension in both its <code>dims</code> and <code>partial</code> (<a href="../../reference/layers/#partial">layers</a>). So <code>period</code> in <code>partial</code> does not apply to a series over <code>snapshot</code>, the multi-dimension over <code>(period, timestep)</code>. A per-period, myopic re-solve then restates the whole series, every other period's values included (<a href="../../reference/tools/#writing-results">tools</a>). With a field in <code>partial</code>, <code>p</code>'s index would be <code>(attribute, connection, period)</code>, and the re-solve would restate its own period's series alone. The cost is a wider index on every read of every attribute over <code>snapshot</code>.</p>
 <h3 id="do-selector-keywords-need-a-qualified-form">Do selector keywords need a qualified form?<a class="headerlink" href="#do-selector-keywords-need-a-qualified-form" title="Permanent link">&para;</a></h3>
 <p><code>set</code> refuses a bare selector keyword that is the name of a property of two dimensions that one attribute is indexed over (<a href="../../reference/editing/">editing</a>). The only way to say which is meant is to set per dimension.</p>
 <h3 id="should-schema-declare-a-dimension-with-its-mapping-property-in-one-call">Should <code>Schema</code> declare a dimension with its mapping property in one call?<a class="headerlink" href="#should-schema-declare-a-dimension-with-its-mapping-property-in-one-call" title="Permanent link">&para;</a></h3>
