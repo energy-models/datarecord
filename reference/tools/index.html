@@ -2071,7 +2071,8 @@ Their <code>schema</code> is empty, because the record's names are PyPSA's.</p>
 </tr>
 </tbody>
 </table>
-<p><code>partial</code> is <code>{"entity", "bus", "global_constraint", "port", "scenario", "connection"}</code>.
+<p><code>partial</code> is <code>{"entity", "bus", "global_constraint", "port", "scenario", "connection", "period"}</code>.
+<code>period</code> is a field of <code>snapshot</code>, so a layer owns a series per entity and period (<a href="../layers/#a-field-of-a-multi-dimension">a field of a multi-dimension</a>).
 <code>to_datarecord</code> writes no axis of <code>ctype</code>, since a dimension with <code>one_of</code> lists its labels.
 Its <code>port</code> axis lists ports 0 and 1, which PyPSA's registry declares, and any further port a connection has, in ascending order.
 So you can add a component's connections at ports 0 and 1 without adding a port first.
@@ -2347,7 +2348,10 @@ It raises for a custom column on a Shape, or named <code>shape_…</code>, <code
 <code>build</code> rebuilds PyPSA's index from the tuples in axis order: a <code>DatetimeIndex</code> named <code>snapshot</code>, or a <code>MultiIndex</code> of <code>period</code> and <code>timestep</code>.
 <a href="../selecting/"><code>select</code></a> and <a href="../editing/#set"><code>set</code></a> address a snapshot by <code>timestep=</code>, beside <code>period=</code> in a multi-period record, and refuse <code>snapshot=</code>.
 <code>set</code> takes a multi-period snapshot by <code>period</code> and <code>timestep</code> together, and refuses one alone.
-PyPSA names a single-period series index <code>snapshot</code>, so rename it to <code>timestep</code> before <code>set</code>, such as <code>n.generators_t.p_max_pu["g"].rename_axis("timestep")</code>.</p>
+PyPSA names a single-period series index <code>snapshot</code>, so rename it to <code>timestep</code> before <code>set</code>, such as <code>n.generators_t.p_max_pu["g"].rename_axis("timestep")</code>.
+One period's series and another period's static value may come from different layers.
+<code>build</code> gives a series the component's static value at each snapshot that no row sets, or the default where PyPSA keeps no static value of the attribute, such as <code>p</code>.
+A NaN in a series is written as a row with a NULL value, and <code>build</code> gives it back as NaN.</p>
 <table>
 <thead>
 <tr>
@@ -2469,6 +2473,8 @@ The network has no column for it, so the store fills it from <code>base</code> o
 <li>The layer has the results and the intermediate results they need, at their defaults too. It has no input, shape or standard type.</li>
 <li>A result of <code>base</code> that the solve does not write again is NULL, at the scenarios, buses, global constraints, entities and connections the network has.</li>
 <li>A series is written at the network's snapshots, and <code>base</code>'s values stand at the others.</li>
+<li>Over a multi-period <code>base</code>, the layer holds the network's periods alone, and a read takes the other periods' series from <code>base</code>.
+  Its schema lists <code>period</code> in <code>partial</code>, also where <code>base</code>'s schema does not.</li>
 <li>Over a multi-period <code>base</code>, a result such as <code>p_nom_opt</code> is written for the entities active in the network's periods.</li>
 <li>Over a selection, <a href="../selecting/#lift"><code>lift</code></a> puts each row back at the squeezed labels.</li>
 <li>The layer restates the <code>sub_network</code> axis with the solve's SubNetworks, empty where the solve has none. It writes no such axis where neither the solve nor <code>base</code> has one.</li>
