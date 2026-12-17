@@ -9,6 +9,14 @@ SPDX-License-Identifier: CC-BY-4.0
 All notable changes to datarecord are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+
+- Breaking: the PyPSA tool lists `period` in `partial`, and a results layer
+  over a multi-period `base` holds the network's periods alone. `build` fills
+  a series at the snapshots no row sets from the component's static value.
+
 ## v0.1.0a4 (2026-12-14)
 
 ### Changed
