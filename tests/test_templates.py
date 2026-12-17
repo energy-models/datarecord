@@ -63,6 +63,24 @@ class Stacked:
         return stacked.order("name, k")
 
 
+@dataclass(frozen=True)
+class Twice:
+    def build(
+        self, con: DuckDBPyConnection, *, part: DuckDBPyRelation
+    ) -> DuckDBPyRelation:
+        return part.union(part)
+
+
+@pytest.mark.parametrize(("once", "values"), [({"part"}, 1), (set(), 2)])
+def test_a_slot_in_once_is_computed_once_however_often_it_is_read(
+    workspace: Workspace, once: set[str], values: int
+):
+    """A slot of random numbers read twice gives the same ones twice only where it is computed once."""
+    part = workspace.con.sql("SELECT random() AS k")
+    rows = workspace.templates.memoize(Twice(), once=once)(part=part).fetchall()
+    assert (len(rows), len(set(rows))) == (2, values)
+
+
 def test_one_template_serves_two_calls_of_the_same_types(workspace: Workspace):
     """A template built over one pair of relations fills with another pair of the same types, bound ahead or passed in the call."""
     con = workspace.con

@@ -26,6 +26,9 @@ All notable changes to datarecord are documented here. The format follows
   meet. `store.commit` and `Workspace.write` still refuse every duplicate, so
   this affects only a layer that another tool wrote, and edits staged in a
   `WorkingRecord` until you commit them.
+- Reading an attribute of a `WorkingRecord` computes its owner map once,
+  where DuckDB planned it again for each way a row may leave a dimension NULL.
+  The read takes about a third less time to plan.
 
 ## v0.1.0a4 (2026-12-14)
 
