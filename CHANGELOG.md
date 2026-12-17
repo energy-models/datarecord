@@ -17,6 +17,15 @@ All notable changes to datarecord are documented here. The format follows
   over a multi-period `base` holds the network's periods alone. `build` fills
   a series at the snapshots no row sets from the component's static value.
 - `mathspec` is capped at 0.5.0a1, the newest release the suite passed on.
+- Reading an attribute whose rows in one layer set different dimensions in
+  `partial` ranks only the rows that can meet at one coordinate, found from
+  the owner map. It ranked every row of such a layer. Reading four such
+  attributes with 15.9 million rows takes 1 CPU second instead of 34.
+- Breaking: a read no longer fails on every duplicate row in a layer whose
+  rows set different dimensions in `partial`, only on one where two map rows
+  meet. `store.commit` and `Workspace.write` still refuse every duplicate, so
+  this affects only a layer that another tool wrote, and edits staged in a
+  `WorkingRecord` until you commit them.
 
 ## v0.1.0a4 (2026-12-14)
 

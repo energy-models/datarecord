@@ -1353,25 +1353,6 @@ def test_a_curve_is_no_pair_of_rows(axes):
     assert sorted(df["breakpoint"]) == [0, 1], "both breakpoints held as written"
 
 
-def test_a_stored_pair_naming_the_same_dims_fails_the_read(axes):
-    """A layer not written by `write_layer` is held to the rule when it is read.
-
-    Notes
-    -----
-    - [the broadcast rule](https://energy-models.github.io/datarecord/reference/data-model/#the-broadcast-rule)
-    """
-    rows: list[dict] = [{"value": 2.0}, {"entity": "a", "value": 1.0}]
-    revision = _rows_layer(axes, rows, "write_layer")
-    file = Path(axes.store.layer_dir(revision.id), "attributes", "p_nom.parquet")
-    twin = duckdb.read_parquet(str(file)).filter("entity = 'a'")
-    duckdb.read_parquet(str(file)).union(twin).to_parquet(str(file) + ".twin")
-    Path(str(file) + ".twin").replace(file)
-    with pytest.raises(
-        duckdb.Error, match="'p_nom' covering entity=a, .*same dimensions"
-    ):
-        revision.record.attributes["p_nom"].df()
-
-
 _TYPED = Schema(
     dimensions={
         "entity": Dimension(dtype="str"),
