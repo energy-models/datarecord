@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import threading
 import weakref
-from collections.abc import Callable, Hashable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from functools import cached_property, partial, reduce, wraps
 from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple, Self, cast
@@ -29,7 +29,13 @@ import duckdb
 from duckdb import CoalesceOperator as coalesce
 from duckdb import ColumnExpression as col
 from duckdb import ConstantExpression as lit
-from duckdb import DuckDBPyConnection, DuckDBPyRelation, Expression, sqltypes
+from duckdb import (
+    DuckDBPyConnection,
+    DuckDBPyRelation,
+    Expression,
+    count_all,
+    sqltypes,
+)
 from duckdb import StarExpression as star
 from duckdb.sqltypes import DuckDBPyType
 
@@ -213,7 +219,8 @@ class _Owners(NamedTuple):
     layers
         The layers that may own a map row of the attribute.
     contested
-        Whether one of them holds map rows both ways, so `_relation` ranks rows.
+        Whether one of them holds map rows both ways, so `_relation` looks for
+        rows to rank.
     ways
         Per dimension in `partial`, whether map rows set it (True), leave it
         NULL (False) or both: the branches `_joined` plans, which takes the
@@ -259,17 +266,27 @@ def _ways(dims: Sequence[str], counts: Sequence[int]) -> dict[str, tuple[bool, .
     return {d: tuple(w for w, n in zip((True, False), pairs[d]) if n) for d in order}
 
 
-def _contested(stored: DuckDBPyRelation, dims: tuple[str, ...]) -> DuckDBPyRelation:
-    """`stored` with `_contested` set on each row of a layer whose map rows name different sets of `dims`.
+def _contested(
+    stored: DuckDBPyRelation, dims: tuple[str, ...], drawn: Set[str]
+) -> DuckDBPyRelation:
+    """`stored` with `_contested` set on each map row whose value rows are returned at the labels of another of its layer.
 
-    `stored` is one attribute's map rows as `_as_stored` gives them. Only a
-    value row of such a layer can meet another at one coordinate, so only
-    those rows need `_most_specific`: as data, so the plan stays fixed.
+    `stored` is one attribute's map rows as `_as_stored` gives them. A value
+    row is returned at the labels of the map row it joins, NULL included, so
+    the rows of two map rows meet only where those share every label, as an
+    overlap row does with the layer's own row there. Only those rows need
+    `_most_specific`: as data, so the plan stays fixed.
+
+    Parameters
+    ----------
+    drawn
+        Those of `dims` the rows reach through a multi-dimension's field. A
+        row NULL there is returned with the multi-dimension NULL, whichever
+        label its map row has, so the label as stored counts.
     """
-    named = null_pattern(dims)
-    by = [col(LAYER_COLUMN)]
-    contested = named.min().over(partition_by=by) != named.max().over(partition_by=by)
-    return stored.project(star(), contested.alias("_contested"))
+    by = [col(LAYER_COLUMN), *(col(d if d in drawn else _owned(d)) for d in dims)]
+    shared = count_all().over(partition_by=by) > lit(1)
+    return stored.project(star(), shared.alias("_contested"))
 
 
 @dataclass(frozen=True)
@@ -359,8 +376,8 @@ class ReadPlan:
     ) -> DuckDBPyRelation:
         """The owning layers' rows `values` joined to the attribute's map rows `om`, as `Record._relation` reads them.
 
-        Only the rows of a layer holding map rows both ways are ranked
-        (`_contested`), and the rows naming a `dead` label, keyed by a
+        Only the rows of map rows sharing their labels within a layer are
+        ranked (`_contested`), and the rows naming a `dead` label, keyed by a
         column of `outside_index`, are dropped (`_living`).
 
         Notes
@@ -383,7 +400,7 @@ class ReadPlan:
         if not self.over or not self.contested:
             return _living(joined(stored), dead)
         both = joined(
-            _contested(stored, self.over),
+            _contested(stored, self.over, {d for d, _, _ in self.drawn}),
             null_pattern(self.over, "l").alias("_named"),
             col("o", "_contested").alias("_contested"),
         )
@@ -459,10 +476,12 @@ def _most_specific(rel: DuckDBPyRelation, dims: Sequence[str]) -> DuckDBPyRelati
     """`most_specific` over one layer's rows of one attribute, refusing twins too.
 
     One layer may hold a row naming a label of a `partial` dimension beside a row
-    leaving that dimension NULL, and both join the map row that label names. Two rows
-    crossing, or two at one breakpoint naming the same dimensions, are a layer
-    `write_layer` refuses, so it was written another way, and the read fails
-    at that coordinate.
+    leaving that dimension NULL, and both are returned at that label where an
+    overlap row names it. Two rows crossing there, or two at one breakpoint
+    naming the same dimensions, are rows `write_layer` refuses, so they are
+    staged or were written another way, and the read fails at that coordinate. Two rows of
+    one map row alone at its labels never get here (`_contested`): only
+    `write_layer` checks every row for a twin.
 
     Notes
     -----
@@ -995,16 +1014,17 @@ class Record:
         schema (`schema.long_columns_for`), and empty where no layer owns a
         row of `attribute`. Above the frozen layers the plan is fixed: the
         staged layers fold onto their map one attribute at a time, onto none
-        where the frozen layers hold no row of it, and only the rows of a
-        layer holding map rows both ways are ranked (`_contested`).
+        where the frozen layers hold no row of it, and only the rows of map
+        rows sharing their labels within a layer are ranked (`_contested`).
 
         Raises
         ------
         ValueError
             If a frozen layer the owner map names holds no file of `attribute`.
         duckdb.Error
-            When fetched, where one layer holds two rows covering a coordinate and
-            neither is the more specific there (`_most_specific`).
+            When fetched, where the rows of two map rows of one layer are
+            returned at one coordinate and none is the most specific there
+            (`_most_specific`).
 
         Notes
         -----
@@ -1020,7 +1040,9 @@ class Record:
         A `ReadPlan` over the owning layers' rows, the attribute's map rows
         and the dead labels of its columns outside `partial`, or a
         `NoRowsPlan` where no layer holds a row of `attribute`. The
-        workspace keeps each plan's template.
+        workspace keeps each plan's template. Above the frozen layers the map
+        rows are a fold, which DuckDB computes once: the plan reads them in
+        every branch, and inlined it would plan the fold again in each.
 
         Raises
         ------
@@ -1049,7 +1071,8 @@ class Record:
             om = fold.owners(attribute)
             dead = fold.axes.dead
         held = {c: dead[c] for c in plan.outside_index if c in dead}
-        return templates.memoize(plan).bind(
+        once = {"om"} if self._fixed else ()
+        return templates.memoize(plan, once=once).bind(
             values=union_all_by_name(layers), om=om, dead=held
         )
 
@@ -1108,7 +1131,7 @@ class Record:
         map rows both ways, its rows naming different sets of `partial` dimensions.
         Otherwise the layers above the frozen ones may change under the
         reader, so each is a possible owner and every attribute is planned for
-        ranking, which `_contested` restricts to such layers' rows as data,
+        ranking, which `_contested` restricts to rows sharing labels as data,
         and for every way of storing a dimension. The dimensions are in the
         order of the frozen layers' map, else as declared: an order only
         speeds a read up.

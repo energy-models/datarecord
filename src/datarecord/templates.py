@@ -22,7 +22,7 @@ Notes
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Collection, Hashable, Mapping
 from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import TYPE_CHECKING, Any, Protocol
@@ -94,11 +94,21 @@ class Templates:
         self.workspace = workspace
         self._kept: dict[Hashable, _Template] = {}
 
-    def memoize(self, plan: Plan) -> Templated:
-        """Return `plan`'s read, built once per set of slot types and filled with each call's slots."""
-        return Templated(self, plan)
+    def memoize(self, plan: Plan, *, once: Collection[str] = ()) -> Templated:
+        """Return `plan`'s read, built once per set of slot types and filled with each call's slots.
 
-    def _filled(self, plan: Plan, named: Mapping[str, Slot]) -> str:
+        Parameters
+        ----------
+        once
+            The slots DuckDB computes once per read, however often the read
+            reads them. No filter reaches inside such a slot, so it must be
+            small.
+        """
+        return Templated(self, plan, frozenset(once))
+
+    def _filled(
+        self, plan: Plan, once: frozenset[str], named: Mapping[str, Slot]
+    ) -> str:
         """`plan.build` over the slots, its text that of the template kept for them, built on a miss.
 
         Raises
@@ -113,13 +123,13 @@ class Templates:
         con = self.workspace.con
         parts = _slots(named)
         held = tuple((n, typed(p), _scanned(p)) for n, p in sorted(parts.items()))
-        key = (plan, held)
+        key = (plan, once, held)
         build = partial(_built, plan, con, named)
         found = self._kept.get(key)
         if found is None:
-            found = self._kept[key] = _template(con, build, parts)
+            found = self._kept[key] = _template(con, build, parts, once)
         elif CHECKED:
-            new, old = _canonical(_template(con, build, parts)), _canonical(found)
+            new, old = _canonical(_template(con, build, parts, once)), _canonical(found)
             at = next(
                 (i for i, (a, b) in enumerate(zip(new, old, strict=False)) if a != b),
                 0,
@@ -144,6 +154,7 @@ class Templated:
 
     templates: Templates
     plan: Plan
+    once: frozenset[str]
     kwargs: Mapping[str, Slot] = field(default_factory=dict)
 
     def bind(self, **named: Slot) -> Templated:
@@ -158,7 +169,7 @@ class Templated:
         TypeError
             Where the slots are not `plan.build`'s keyword arguments.
         """
-        return self.templates._filled(self.plan, {**self.kwargs, **named})
+        return self.templates._filled(self.plan, self.once, {**self.kwargs, **named})
 
     def __call__(self, **named: Slot) -> DuckDBPyRelation:
         """Return the read over these slots, on the calling thread's cursor."""
@@ -203,6 +214,7 @@ def _template(
     con: DuckDBPyConnection,
     build: Callable[[Mapping[str, DuckDBPyRelation]], DuckDBPyRelation],
     slots: Mapping[str, DuckDBPyRelation],
+    once: Collection[str],
 ) -> _Template:
     """`build` called with each of `slots` read behind a subquery of its own, rendered as a `_Template` its texts are cut out of.
 
@@ -214,8 +226,9 @@ def _template(
     The renderer writes the common table expression reading a slot `NOT
     MATERIALIZED`. Over a table or held rows read twice, DuckDB's inliner
     takes seconds to plan, so there it is left to DuckDB to inline or
-    materialise; over any other statement it stays, so a filter reaches the
-    statement's scans.
+    materialise. A slot in `once` is written `MATERIALIZED`: inlined, DuckDB
+    plans its statement again at every place the read reads it. Over any other
+    statement it stays, so a filter reaches the statement's scans.
 
     Raises
     ------
@@ -226,8 +239,10 @@ def _template(
     texts = {n: text(p) for n, p in slots.items()}
     bounded = {n: _bounded(n, t) for n, t in texts.items()}
     whole = text(build({n: con.sql(b) for n, b in bounded.items()}))
-    for n in (n for n, p in slots.items() if _scanned(p)):
-        whole = whole.replace(_INLINED + bounded[n], _CHOSEN + bounded[n])
+    for n, p in slots.items():
+        if _scanned(p) or n in once:
+            opened = _CHOSEN if _scanned(p) else _ONCE
+            whole = whole.replace(_INLINED + bounded[n], opened + bounded[n])
     found = sorted(
         (at + len(_OPEN), -len(texts[n]), n)
         for n, b in bounded.items()
@@ -289,6 +304,7 @@ def _scanned(rel: DuckDBPyRelation) -> bool:
 _OPEN = "SELECT * FROM ("
 _INLINED = f"AS NOT MATERIALIZED (\n{_OPEN}\n"
 _CHOSEN = f"AS (\n{_OPEN}\n"
+_ONCE = f"AS MATERIALIZED (\n{_OPEN}\n"
 
 
 def _bounded(name: str, statement: str) -> str:

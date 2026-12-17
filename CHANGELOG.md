@@ -20,6 +20,18 @@ All notable changes to datarecord are documented here. The format follows
   `count`, `position` or `and`, because an expression cannot write it.
 - `mathspec` is capped at 0.5.0a2, the newest release the suite passed on.
   datarecord imports with it again.
+- Reading an attribute whose rows in one layer set different dimensions in
+  `partial` ranks only the rows that can meet at one coordinate, found from
+  the owner map. It ranked every row of such a layer. Reading four such
+  attributes with 15.9 million rows takes 1 CPU second instead of 34.
+- Breaking: a read no longer fails on every duplicate row in a layer whose
+  rows set different dimensions in `partial`, only on one where two map rows
+  meet. `store.commit` and `Workspace.write` still refuse every duplicate, so
+  this affects only a layer that another tool wrote, and edits staged in a
+  `WorkingRecord` until you commit them.
+- Reading an attribute of a `WorkingRecord` computes its owner map once,
+  where DuckDB planned it again for each way a row may leave a dimension NULL.
+  The read takes about a third less time to plan.
 
 ## v0.1.0a4 (2026-12-14)
 
