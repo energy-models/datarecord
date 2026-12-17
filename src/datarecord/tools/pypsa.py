@@ -706,12 +706,13 @@ def _series_frame(
     shape: NetworkShape,
     snapshots: Index,
     static_index: pd.Index,
+    gap: np.ndarray,
     con: DuckDBPyConnection,
 ) -> pd.DataFrame:
-    """Scatter long series rows into the float `n.snapshots x static_index` frame, NaN where no row is.
+    """Scatter long series rows into the float `n.snapshots x static_index` frame, its column's `gap` where no row is.
 
-    Only the columns the rows fill, in `static_index` order: PyPSA takes
-    every column given as a series, so completing them would move a static
+    A row with a NULL value is NaN. Only the columns a row with a value
+    fills, in `static_index` order: PyPSA takes every column given as a series, so completing them would move a static
     component into `dynamic`. A row is placed by the positions of its
     snapshot and entity, so a name never becomes an SQL identifier. A
     multi-dimension snapshot is matched by its fields (`NetworkShape.snapshots`).
@@ -727,11 +728,12 @@ def _series_frame(
     with Index.of(static_index.set_names(keys), con) as labelled:
         columns = labelled.rel.set_alias("k")
         stamps = snapshots.rel.set_alias("s")
-        held = rows.project(*(col(k) for k in keys)).distinct().set_alias("r")
+        valued = rows.filter(col("value").isnotnull())
+        held = valued.project(*(col(k) for k in keys)).distinct().set_alias("r")
         present = np.sort(held.join(columns, on_keys).fetchnumpy()["_pos"])
-        slot = np.zeros(len(static_index) + 1, dtype=np.int64)
+        slot = np.full(len(static_index) + 1, -1, dtype=np.int64)
         slot[present] = np.arange(len(present))
-        wide = np.full((len(snapshots.index), len(present)), np.nan)
+        wide = np.tile(gap[present - 1], (len(snapshots.index), 1))
         placed = (
             rows.join(columns, on_keys)
             .join(stamps, ex_all(col("r", g) == col("s", g) for g in group_by))
@@ -743,7 +745,8 @@ def _series_frame(
             pos, column, value = (
                 a.to_numpy(zero_copy_only=False) for a in batch.columns
             )
-            wide[pos - 1, slot[column]] = value
+            kept = slot[column] >= 0
+            wide[pos[kept] - 1, slot[column][kept]] = value[kept]
     return pd.DataFrame(
         wide, index=snapshots.index, columns=static_index[present - 1], copy=False
     )
@@ -1356,8 +1359,9 @@ def _add_component_type(
         for attr, (long, flags) in attributes.items():
             if SNAPSHOT not in flags.varies:
                 continue
-            ts_rows = long.filter(col(SNAPSHOT).isnotnull() & col("value").isnotnull())
-            wide = _series_frame(ts_rows, shape, snapshots, c.static.index, con)
+            ts_rows = long.filter(col(SNAPSHOT).isnotnull())
+            gap = _gap(c, attr)
+            wide = _series_frame(ts_rows, shape, snapshots, c.static.index, gap, con)
             if wide.columns.empty:
                 n._import_series_from_df(wide, ctype, attr)
             else:
@@ -1375,6 +1379,19 @@ def _as_series(c: pypsa.Components, attr: str, wide: pd.DataFrame) -> pd.DataFra
     if attr not in defaults.index or defaults.at[attr, "static"]:
         return wide
     return wide.reindex(columns=c.static.index, fill_value=defaults.at[attr, "default"])
+
+
+def _gap(c: pypsa.Components, attr: str) -> np.ndarray:
+    """Each component's `attr` at a snapshot no row sets: its static value, else PyPSA's default, else NaN.
+
+    Notes
+    -----
+    - [snapshots and weightings](https://energy-models.github.io/datarecord/reference/tools/#snapshots-and-weightings)
+    """
+    if attr in c.static.columns:
+        return c.static[attr].to_numpy(dtype=float)
+    default = c.defaults.at[attr, "default"] if attr in c.defaults.index else np.nan
+    return np.full(len(c.static.index), default, dtype=float)
 
 
 def _add_shapes(n: pypsa.Network, record: RecordLike) -> None:
@@ -2187,6 +2204,7 @@ class PyPSATool(Tool):
         - [consuming a record](https://energy-models.github.io/datarecord/reference/tools/)
         - [the broadcast rule](https://energy-models.github.io/datarecord/reference/data-model/#the-broadcast-rule)
         - [selecting before a build](https://energy-models.github.io/datarecord/reference/tools/#selecting-before-a-build)
+        - [snapshots and weightings](https://energy-models.github.io/datarecord/reference/tools/#snapshots-and-weightings)
         """
         record = _narrowed(record)
         flagged = record.flags()
@@ -2315,12 +2333,13 @@ class PyPSATool(Tool):
         `sub_network` axis, unless it holds fewer buses or entities than
         `base`, whose SubNetworks it then leaves. A series is written at the
         network's snapshots, `base`'s standing at the others; over a
-        multi-period `base`, a value over no snapshot is written for the
-        entities active in the network's periods alone. `base` may be the
-        selection the network was built from (`Record.select`): the layer is
-        then over its record, each row at the labels it squeezes, one period
-        squeezed writing at that period. Over the selection at one label of
-        the record's dimension of its own, the network is that member, written as
+        multi-period `base`, the layer holds the network's periods alone, and
+        a value over no snapshot is written for the entities active in them.
+        `base` may be the selection the network was built from
+        (`Record.select`): the layer is then over its record, each row at the
+        labels it squeezes, one period squeezed writing at that period. Over
+        the selection at one label of the record's dimension of its own, the
+        network is that member, written as
         `PyPSACollection` writes a collection of it alone.
 
         Raises
@@ -2677,7 +2696,9 @@ def _registry() -> _Registry:
         },
         properties=properties,
         attributes=attributes | results,
-        partial=frozenset({ENTITY, BUS, GLOBAL_CONSTRAINT, PORT, SCENARIO, CONNECTION}),
+        partial=frozenset(
+            {ENTITY, BUS, GLOBAL_CONSTRAINT, PORT, SCENARIO, CONNECTION, PERIOD}
+        ),
     )
     return _Registry(schema, carries, inputs)
 
@@ -3568,11 +3589,11 @@ class _ResultsSource(_NetworkSource):
 
     Its results, at their default too, `base`'s result rows at labels it
     holds that it does not write again as NULL, and the `sub_network` axis
-    restated whole, unless `_left_to_base`. A series is restated whole, as
-    `snapshot` is outside `partial`, `base`'s values standing at the snapshots
-    the network lacks (`_elsewhere`); over a multi-period `base` a value over
-    no snapshot is written for the entities active in the network's periods
-    alone (`_live_entities`). Over a selection, every row is at the labels
+    restated whole, unless `_left_to_base`. A series is restated whole at
+    the network's periods, `base`'s values standing at the snapshots the
+    network lacks there (`_elsewhere`); over a multi-period `base` a value over no snapshot is
+    written for the entities active in the network's periods alone
+    (`_live_entities`). Over a selection, every row is at the labels
     it squeezes of PyPSA's dimensions (`_lifted`).
 
     Notes
@@ -3590,8 +3611,16 @@ class _ResultsSource(_NetworkSource):
 
     @cached_property
     def schema(self) -> RecordSchema:
-        """The schema of the record `base` selects from: a results layer declares nothing the record does not."""
-        return _root(self.base).schema
+        """The schema of the record `base` selects from, with `period` in `partial` where it is multi-period.
+
+        Notes
+        -----
+        - [writing results](https://energy-models.github.io/datarecord/reference/tools/#writing-results)
+        """
+        schema = _root(self.base).schema
+        if not _multiperiod(self.base):
+            return schema
+        return _rebuilt(schema, partial=(schema.partial or frozenset()) | {PERIOD})
 
     @cached_property
     def _shapes(self) -> dict[str, pd.DataFrame]:
@@ -3696,8 +3725,15 @@ class _ResultsSource(_NetworkSource):
 
     @cached_property
     def _elsewhere(self) -> DuckDBPyRelation | None:
-        """`base`'s snapshots the network lacks, at which `base`'s series stand; `None` where it holds them all."""
+        """`base`'s snapshots of `_periods` the network lacks, at which `base`'s series stand; `None` where it holds them all.
+
+        Notes
+        -----
+        - [writing results](https://energy-models.github.io/datarecord/reference/tools/#writing-results)
+        """
         rest = _lacking(self.base.dimensions[SNAPSHOT], self._snapshot_rel, SNAPSHOT)
+        if _multiperiod(self.base):
+            rest = rest.filter(col(SNAPSHOT)[PERIOD].isin(*map(lit, self._periods)))
         return rest if rest.limit(1).fetchall() else None
 
     @cached_property
