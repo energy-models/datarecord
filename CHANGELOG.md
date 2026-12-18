@@ -9,6 +9,14 @@ SPDX-License-Identifier: CC-BY-4.0
 All notable changes to datarecord are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+
+- Breaking: a schema refuses a name that mathspec reserves, such as `sum`,
+  `count`, `position` or `and`, because an expression cannot write it.
+- `mathspec` is capped at 0.5.0a2, the newest release the suite passed on.
+
 ## v0.1.0a5 (2026-12-17)
 
 ### Changed

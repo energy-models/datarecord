@@ -52,7 +52,7 @@ pip install "datarecord[pypsa] @ git+https://github.com/energy-models/datarecord
 pip install "datarecord[remote] @ git+https://github.com/energy-models/datarecord"  # with records on S3
 ```
 
-The package on PyPI, `0.1.0a1`, predates the design these pages describe, so install from GitHub until the next release. The install brings `mathspec` with it, at the commit that `pyproject.toml` pins.
+The package on PyPI, `0.1.0a1`, predates the design these pages describe, so install from GitHub until the next release. The install brings the `mathspec` release that `pyproject.toml` declares.
 
 <!-- --8<-- [end:docs-install] -->
 

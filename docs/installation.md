@@ -38,11 +38,11 @@ This page shows how to install datarecord for use and for development. datarecor
 
 Two extras add optional parts. Write `datarecord[pypsa]` in place of `datarecord` for the PyPSA tool, and `datarecord[remote]` for records on S3.
 
-Each form installs from GitHub, because the release on PyPI, `0.1.0a1`, predates the design these pages describe. The install brings `mathspec` with it, at the commit that `pyproject.toml` pins, so there is nothing to install beside it.
+Each form installs from GitHub, because the release on PyPI, `0.1.0a1`, predates the design these pages describe. The install brings the `mathspec` release that `pyproject.toml` declares, so there is nothing to install beside it.
 
 ## Install for development
 
-The repository manages its environment with [pixi](https://pixi.sh), which installs mathspec at the pinned commit for you:
+The repository manages its environment with [pixi](https://pixi.sh), which installs that mathspec release for you:
 
 --8<-- "README.md:docs-install-dev"
 

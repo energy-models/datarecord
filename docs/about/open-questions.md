@@ -62,10 +62,6 @@ Each field of a multi-dimension draws on a dimension that is not a multi-dimensi
 
 A zone per plant and period is a multi-dimension `plant_period` with the property `zone` ([the data model](../reference/data-model.md)). The multi-dimension exists only for `zone`, and you add its tuples before you can set the property.
 
-### How does the published package depend on mathspec?
-
-Core reads its dtypes from `mathspec.program`. The environment pins mathspec at a commit of a pull request branch, which lasts only while the commit exists on GitHub. Before a release the pin moves to the merged commit. `pyproject.toml` declares that pin as a direct git dependency, which PyPI refuses in an upload, so a PyPI release waits until mathspec is published.
-
 ### How does a property that refers to a dimension map onto mathspec?
 
 mathspec spells it as a relation, `carrier_of: { key: generator, values: carrier }`, declared beside the dimensions. datarecord declares `one_of: carrier` on a property of `generator`. Unifying the two is left for later.
