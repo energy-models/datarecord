@@ -146,6 +146,26 @@ def test_a_broadcast_list_reaches_every_label_and_a_named_one_wins_whole(store):
     }, "coal takes the broadcast list, gas its own, never a mix of the two"
 
 
+def test_a_contested_coordinate_keeps_the_more_specific_list_whole(store):
+    """The read ranks a layer's two lists where they meet at an overlap row, and keeps one whole."""
+    root = _root(store, _curve(None, [(0, 0), (50, 35), (80, 60)], scenario="base"))
+    child = _child(
+        root,
+        [
+            *_curve("gas", [(0, 1), (40, 20), (70, 50)], scenario=None),
+            *_curve("gas", [(0, 0), (90, 70)], scenario="base"),
+        ],
+    )
+
+    lists = _lists(child.record, labels=True)
+    assert lists[("gas", "base")] == [(0.0, 0.0), (90.0, 70.0)], (
+        "gas at base takes the list naming both, not points of the list naming gas alone"
+    )
+    assert lists[("gas", "high")] == [(0.0, 1.0), (40.0, 20.0), (70.0, 50.0)], (
+        "gas elsewhere takes the list naming gas alone"
+    )
+
+
 @pytest.mark.parametrize(
     ("rows", "refusal"),
     [
