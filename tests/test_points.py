@@ -96,6 +96,7 @@ def _lists(record, labels: bool = False) -> dict[tuple, list[tuple]]:
             rel,
             {d: dims[d] for d in ("entity", "scenario")},
             record.flags()["cost"],
+            points=record.schema.tail_of("cost"),
         )
     df = rel.order("entity, scenario, cost_point").df()
     out: dict[tuple, list[tuple]] = {}

@@ -26,7 +26,7 @@ from duckdb import StarExpression as star
 from datarecord.duck import ex_all, fn, join_on, null_pattern, null_safe
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Collection, Mapping
 
     from datarecord.protocols import Flags
 
@@ -37,6 +37,7 @@ def settle(
     flags: Flags,
     *,
     filter: bool = True,
+    points: Collection[str] = ("breakpoint", "value"),
 ) -> DuckDBPyRelation:
     """Settle the long rows of `rel` by the broadcast rule, one row per coordinate.
 
@@ -58,6 +59,10 @@ def settle(
     filter
         False keeps a row naming a label outside `labels` as written, for a
         caller whose own joins on the labels drop it anyway.
+    points
+        The columns that are no dimension, so a list is kept or dropped
+        whole: `breakpoint` and `value`, or an attribute's points
+        (`Schema.tail_of`).
 
     Raises
     ------
@@ -84,7 +89,7 @@ def settle(
             rel = _broadcast_beside(rows, labels[d], d)
     if not mixed:
         return rel
-    dims = [c for c in rel.columns if c in flags.varies | flags.broadcast]
+    dims = [c for c in rel.columns if c != "_named" and c not in points]
     coordinate = fn.concat_ws(
         lit(", "),
         *(
