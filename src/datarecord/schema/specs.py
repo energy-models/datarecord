@@ -153,6 +153,26 @@ class _ValueSpec(_Declared):
     description: str | None = None
 
 
+class Position(_Declared):
+    """A count of the rows at one coordinate, which the attributes declared over it share.
+
+    An attribute over a position holds a list at each coordinate: its rows
+    there are numbered 0 to n-1 in the position's column. The attributes over
+    one position with the same dimensions are a group, and a layer writes
+    each coordinate's rows of all of them together, at the same numbers.
+
+    Attributes
+    ----------
+    unit
+        What one step of the count measures, if anything; `None` is undeclared.
+    description
+        What the count numbers, in prose. Never interpreted.
+    """
+
+    unit: str | None = None
+    description: str | None = None
+
+
 class AttributeSpec(_ValueSpec):
     """What shape one attribute's data may take.
 
@@ -174,6 +194,10 @@ class AttributeSpec(_ValueSpec):
         the record layer.
     breakpoints
         Whether it may carry a piecewise-linear curve.
+    position
+        The declared position numbering the attribute's rows at each
+        coordinate, which makes the attribute a list there; without
+        `default`, `default_by` or `breakpoints`.
     unit
         What the values measure - `"MW"`, `"EUR/MWh"`. Stored and never
         interpreted; `None` is undeclared, `""` genuinely dimensionless.
@@ -194,6 +218,28 @@ class AttributeSpec(_ValueSpec):
     dtype: ParameterDtype
     dims: Names = frozenset()
     breakpoints: bool = False
+    position: str | None = Field(default=None, exclude_if=lambda p: p is None)
+
+    @model_validator(mode="after")
+    def _position_alone(self) -> AttributeSpec:
+        if self.position is None:
+            return self
+        taken = sorted(
+            k
+            for k, on in (
+                ("default", self.default is not None),
+                ("default_by", bool(self.default_by)),
+                ("breakpoints", self.breakpoints),
+            )
+            if on
+        )
+        if taken:
+            msg = (
+                f"an attribute over a position takes no {taken}: a coordinate "
+                "holds a list or nothing"
+            )
+            raise ValueError(msg)
+        return self
 
 
 class PropertySpec(_ValueSpec):

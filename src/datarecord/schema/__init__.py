@@ -18,6 +18,6 @@ Notes
 """
 
 from datarecord.schema.schema import Schema
-from datarecord.schema.specs import AttributeSpec, Dimension, PropertySpec
+from datarecord.schema.specs import AttributeSpec, Dimension, Position, PropertySpec
 
-__all__ = ["AttributeSpec", "Dimension", "PropertySpec", "Schema"]
+__all__ = ["AttributeSpec", "Dimension", "Position", "PropertySpec", "Schema"]

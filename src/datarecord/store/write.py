@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from duckdb import ColumnExpression as col
+from duckdb import ConstantExpression as lit
 from duckdb import StarExpression as star
 
 from datarecord.duck import anchored, as_relation, fn, null_safe, write_parquet
@@ -244,16 +245,20 @@ def write_layer(
                 staged=False,
                 subject=dim,
             )
+    frames: dict[str, DuckDBPyRelation] = {}
     for attribute in data.attributes():
         frame = _written(data.attribute, "attributes", attribute)
         if frame is None:
             continue
         written["attributes"].append(attribute)
+        frames[attribute] = frame
         file = f"attributes/{attribute}.parquet"
         _refuse_unordered(frame, attribute, schema)
+        _refuse_broken_lists(frame, attribute, schema)
         refuse_unheld(
             frame, schema, schema.dimensions_of(attribute), held, file, staged=False
         )
+    _refuse_split_groups(frames, schema)
     files = LayerFiles(
         dimensions=tuple(written["dimensions"]), attributes=tuple(written["attributes"])
     )
@@ -318,6 +323,95 @@ def _write_frame(
     return uri
 
 
+def _refuse_broken_lists(
+    rel: DuckDBPyRelation, attribute: str, schema: Schema
+) -> None:
+    """Refuse a list whose position does not run 0 to n-1 at its coordinate, or whose value is NULL.
+
+    The read takes a coordinate's rows as its list, in position order, so a
+    gap would be a row no layer wrote, and a NULL value one no default fills.
+    Two rows at one number are `refuse_twice`'s.
+
+    Raises
+    ------
+    ValueError
+        Naming the attribute and the first coordinate whose list is broken.
+    """
+    position = schema.attributes[attribute].position
+    if position is None:
+        return
+    dims = schema.dimensions_of(attribute)
+    numbered = col(position)
+    broken = rel.aggregate(
+        [
+            *map(col, dims),
+            fn.min(numbered).alias("_first"),
+            fn.max(numbered).alias("_last"),
+            fn.count(numbered).alias("_numbered"),
+            fn.count(lit(1)).alias("_rows"),
+            fn.bool_or(col("value").isnull()).alias("_null"),
+        ],
+        ", ".join(f'"{d}"' for d in dims),
+    ).filter("_first <> 0 OR _last <> _rows - 1 OR _numbered <> _rows OR _null")
+    rows = broken.limit(1).fetchall()
+    if not rows:
+        return
+    *at, first, last, numbered_rows, total, null = rows[0]
+    coordinate = ", ".join(f"{d}={v}" for d, v in zip(dims, at, strict=True))
+    why = (
+        "a value is NULL, and a list holds a value at every number"
+        if null and numbered_rows == total and first == 0 and last == total - 1
+        else f"its {position} runs {first}..{last} over {total} rows, "
+        f"{total - numbered_rows} of them NULL; a list numbers its rows 0 to n-1"
+    )
+    msg = f"attributes/{attribute}.parquet at {coordinate or 'every coordinate'}: {why}"
+    raise ValueError(msg)
+
+
+def _refuse_split_groups(frames: dict[str, DuckDBPyRelation], schema: Schema) -> None:
+    """Refuse a layer writing an attribute of a group without the others, or at other rows.
+
+    The attributes over one position with the same dimensions (`Schema.group_of`)
+    are read as the columns of one list, so a layer that wrote one alone, or
+    at a coordinate or number the others lack, would leave a fold pairing a
+    deeper layer's x with a shallower layer's y.
+
+    Raises
+    ------
+    ValueError
+        Naming the group, and the attribute missing or the first row one
+        member holds and another lacks.
+    """
+    seen: set[tuple[str, ...]] = set()
+    for attribute in frames:
+        group = schema.group_of(attribute)
+        if len(group) == 1 or group in seen:
+            continue
+        seen.add(group)
+        missing = [a for a in group if a not in frames]
+        if missing:
+            msg = (
+                f"the layer writes {sorted(set(group) - set(missing))} without "
+                f"{missing}, which are over the same position with the same "
+                f"dimensions; write a group's attributes together"
+            )
+            raise ValueError(msg)
+        keys = [*schema.dimensions_of(attribute), schema.point_index(attribute)]
+        first, *others = group
+        for other in others:
+            for a, b in ((first, other), (other, first)):
+                held = frames[a].project(*map(col, keys))
+                lacking = held.except_(frames[b].project(*map(col, keys)))
+                row = lacking.limit(1).fetchall()
+                if row:
+                    at = ", ".join(f"{k}={v}" for k, v in zip(keys, row[0], strict=True))
+                    msg = (
+                        f"{a!r} holds a row at {at} that {b!r} lacks; the "
+                        f"attributes of group {list(group)} hold the same rows"
+                    )
+                    raise ValueError(msg)
+
+
 def _refuse_unordered(rel: DuckDBPyRelation, attribute: str, schema: Schema) -> None:
     """Refuse two rows of `attribute` covering one coordinate where neither is more specific.
 
@@ -346,7 +440,7 @@ def _refuse_unordered(rel: DuckDBPyRelation, attribute: str, schema: Schema) -> 
     dims = schema.dimensions_of(attribute)
     refuse_twice(
         rel,
-        [*dims, "breakpoint"],
+        [*dims, schema.point_index(attribute)],
         f"attributes/{attribute}.parquet",
         "they name the same dimensions, so neither is the more specific there. Keep "
         "one of them (https://energy-models.github.io/datarecord/reference/data-model/#the-broadcast-rule)",

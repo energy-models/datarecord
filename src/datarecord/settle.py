@@ -26,7 +26,7 @@ from duckdb import StarExpression as star
 from datarecord.duck import ex_all, fn, join_on, null_pattern, null_safe
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Collection, Mapping
 
     from datarecord.protocols import Flags
 
@@ -37,6 +37,7 @@ def settle(
     flags: Flags,
     *,
     filter: bool = True,
+    points: Collection[str] = ("breakpoint", "value"),
 ) -> DuckDBPyRelation:
     """Settle the long rows of `rel` by the broadcast rule, one row per coordinate.
 
@@ -58,6 +59,10 @@ def settle(
     filter
         False keeps a row naming a label outside `labels` as written, for a
         caller whose own joins on the labels drop it anyway.
+    points
+        The columns that are no dimension, so a list is kept or dropped
+        whole: `breakpoint` and `value`, or an attribute's points
+        (`Schema.tail_of`).
 
     Raises
     ------
@@ -84,7 +89,7 @@ def settle(
             rel = _broadcast_beside(rows, labels[d], d)
     if not mixed:
         return rel
-    dims = [c for c in rel.columns if c not in ("_named", "breakpoint", "value")]
+    dims = [c for c in rel.columns if c != "_named" and c not in points]
     coordinate = fn.concat_ws(
         lit(", "),
         *(
@@ -112,6 +117,7 @@ def most_specific(
     dims: Sequence[str],
     crossed: Expression,
     twins: Expression | None = None,
+    index: str = "breakpoint",
 ) -> DuckDBPyRelation:
     """Keep, at each coordinate, the row of `rel` naming every dimension the other rows there name.
 
@@ -125,8 +131,11 @@ def most_specific(
         The value at a coordinate where no row names every dimension the rows there
         name; an `error` there fails the query on fetch.
     twins
-        The value where two rows at one coordinate and breakpoint both name
+        The value where two rows at one coordinate and `index` both name
         every such dimension; None keeps both.
+    index
+        The column numbering a curve's rows, so the rows of one curve are
+        no twins.
 
     Notes
     -----
@@ -140,7 +149,7 @@ def most_specific(
     keep = CaseExpression(fn.bit_count(col("_all")) != col("_most"), crossed)
     if twins is not None:
         windows["_twins"] = count_all().over(
-            partition_by=[*by, col("breakpoint"), col("_named")]
+            partition_by=[*by, col(index), col("_named")]
         )
         keep = keep.when(
             (col("_twins") > lit(1)) & (col("_named") == col("_all")), twins
