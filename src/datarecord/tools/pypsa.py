@@ -58,9 +58,9 @@ from datarecord.schema.schema import Schema as RecordSchema
 from datarecord.schema.schema import cast_declared, packed, unpacked
 from datarecord.schema.specs import (
     AttributeSpec,
+    Dimension,
     Points,
     PointValue,
-    Dimension,
     PropertySpec,
 )
 from datarecord.select import Selection, select
@@ -954,9 +954,7 @@ def _curve_spec(c: pypsa.Components, y: str) -> AttributeSpec:
                     dtype="float",
                     description=f"The x of PyPSA's piecewise `{y}`, by type.",
                 ),
-                y: PointValue(
-                    dtype="float", unit=_text(c.defaults["unit"].get(y))
-                ),
+                y: PointValue(dtype="float", unit=_text(c.defaults["unit"].get(y))),
             },
         ),
         description=f"PyPSA's piecewise `{y}`, one list of points per entity.",

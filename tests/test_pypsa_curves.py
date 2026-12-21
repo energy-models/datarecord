@@ -49,7 +49,9 @@ def networks(store):
     ("component", "attribute"),
     [
         pytest.param("generators", "marginal_cost", id="ragged-generator-curves"),
-        pytest.param("storage_units", "marginal_cost", id="storage-unit-over-p_dispatch_pu"),
+        pytest.param(
+            "storage_units", "marginal_cost", id="storage-unit-over-p_dispatch_pu"
+        ),
     ],
 )
 def test_a_curve_comes_back_as_written(networks, component, attribute):
