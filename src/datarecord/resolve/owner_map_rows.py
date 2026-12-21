@@ -107,8 +107,8 @@ def _tagged(
         if d not in rel.columns
     }
     indexes = sorted(
-        {schema.point_index(a) for a in schema.attributes} & set(rel.columns)
-        - {"breakpoint"}
+        {schema.point_index(a) for a in schema.attributes}
+        & set(rel.columns) - {"breakpoint"}
     )
     rel = cast_declared(
         schema, with_columns(schema, rel, "breakpoint", *schema.dimensions)

@@ -320,9 +320,7 @@ def _write_frame(
     return uri
 
 
-def _refuse_broken_lists(
-    rel: DuckDBPyRelation, attribute: str, schema: Schema
-) -> None:
+def _refuse_broken_lists(rel: DuckDBPyRelation, attribute: str, schema: Schema) -> None:
     """Refuse a list of points whose index is not 0 to n-1 at its coordinate, or whose value is NULL.
 
     The read takes a coordinate's rows as its list, in index order, so a gap
@@ -351,9 +349,7 @@ def _refuse_broken_lists(
             fn.bool_or(duckdb.SQLExpression(" OR ".join(nulls))).alias("_null"),
         ],
         ", ".join(f'"{d}"' for d in dims) if dims else "",
-    ).filter(
-        "_first <> 0 OR _last <> _rows - 1 OR _numbered <> _rows OR _null"
-    )
+    ).filter("_first <> 0 OR _last <> _rows - 1 OR _numbered <> _rows OR _null")
     rows = broken.limit(1).fetchall()
     if not rows:
         return

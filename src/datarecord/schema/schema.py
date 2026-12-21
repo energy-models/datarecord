@@ -1217,8 +1217,8 @@ class Schema(_Declared):
         spec: Dimension | AttributeSpec | PropertySpec | PointValue
         points = None if attribute is None else self.attributes[attribute].points
         if points is not None and column == points.index:
-            duck = DUCK_TYPES["int"]
-            return f"{attribute}.{column}", duck, f"int ({duck})"
+            numbered = DUCK_TYPES["int"]
+            return f"{attribute}.{column}", numbered, f"int ({numbered})"
         if points is not None and column in points.values:
             name, spec = f"{attribute}.{column}", points.values[column]
         elif attribute is not None and column == "value":

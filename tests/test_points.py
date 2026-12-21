@@ -107,12 +107,19 @@ def _lists(record, labels: bool = False) -> dict[tuple, list[tuple]]:
 
 def test_a_list_reads_back_in_index_order(store):
     """The file holds the index and each named value, and the read returns them as written."""
-    revision = _root(store, _curve("gas", [(0, 0), (50, 35), (80, 60)], scenario="base"))
+    revision = _root(
+        store, _curve("gas", [(0, 0), (50, 35), (80, 60)], scenario="base")
+    )
 
     rel = revision.record.attributes["cost"]
-    assert rel.columns == ["entity", "scenario", "attribute", "cost_point", "p", "eur"], (
-        "the long columns are the dims, then the attribute, the index and each value"
-    )
+    assert rel.columns == [
+        "entity",
+        "scenario",
+        "attribute",
+        "cost_point",
+        "p",
+        "eur",
+    ], "the long columns are the dims, then the attribute, the index and each value"
     assert _lists(revision.record) == {
         ("gas", "base"): [(0.0, 0.0), (50.0, 35.0), (80.0, 60.0)]
     }, "one coordinate, three points"
@@ -132,7 +139,9 @@ def test_a_child_list_replaces_the_parents_whole(store):
     assert _lists(child.record) == {
         ("coal", "base"): [(0.0, 0.0), (100.0, 30.0)],
         ("gas", "base"): [(0.0, 0.0), (90.0, 70.0)],
-    }, "gas takes the child's two points and none of the parent's third; coal is untouched"
+    }, (
+        "gas takes the child's two points and none of the parent's third; coal is untouched"
+    )
     assert child.record.flags()["cost"].breakpoints, "the flag sees a list"
 
 
@@ -268,3 +277,16 @@ def test_the_manifest_keeps_the_points(store):
     assert revision.manifest.schema.attributes["cost"].points == COST, (
         "the index, each value, its dtype and unit survive the manifest"
     )
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        pytest.param({"dtype": "float"}, id="dtype-beside-points"),
+        pytest.param({"default": 0.0}, id="default"),
+        pytest.param({"default_by": {"entity.kind": {"gas": 0.0}}}, id="default-by"),
+    ],
+)
+def test_an_attribute_with_points_takes_no_dtype_or_default(extra):
+    with pytest.raises(ValueError, match="exactly one of|takes no"):
+        AttributeSpec(dims={"entity"}, points=COST, **extra)
