@@ -44,6 +44,7 @@ from datarecord.schema.specs import (
     AttributeSpec,
     Dimension,
     Names,
+    PointValue,
     PropertySpec,
     _Declared,
     _ValueSpec,
@@ -146,7 +147,20 @@ def flag_type(dims: tuple[str, ...]) -> DuckDBPyType:
     return duckdb.struct_type(dict.fromkeys(dims, sqltypes.BOOLEAN))
 
 
-def _typed_as(spec: Dimension | AttributeSpec | PropertySpec) -> str:
+def _point_columns(spec: AttributeSpec) -> tuple[str, ...] | None:
+    """`spec`'s points as a file holds them: the index, then each value with its dtype; None without points.
+
+    A unit or a description is no part of it, so changing one stays compatible.
+    """
+    if spec.points is None:
+        return None
+    return (
+        spec.points.index,
+        *(f"{n}: {v.dtype}" for n, v in spec.points.values.items()),
+    )
+
+
+def _typed_as(spec: Dimension | AttributeSpec | PropertySpec | PointValue) -> str:
     """Show how `spec` declares its type: its dtype, or the fields its manifest writes."""
     declared = spec.model_dump(include={"dtype", "one_of", "over"})
     return (
@@ -446,6 +460,12 @@ class Schema(_Declared):
             ),
             *(("attribute", a) for a in self.attributes),
             *(
+                (f"column of attribute {a!r}", c)
+                for a, spec in self.attributes.items()
+                if spec.points is not None
+                for c in (spec.points.index, *spec.points.values)
+            ),
+            *(
                 (f"property of {s!r}", p)
                 for s, specs in self.properties.items()
                 for p in specs
@@ -456,6 +476,15 @@ class Schema(_Declared):
             why = _misnamed(name)
             if why is not None:
                 problems.append(f"{kind} {name!r} {why}")
+        for a, spec in self.attributes.items():
+            if spec.points is None:
+                continue
+            for c in (spec.points.index, *spec.points.values):
+                if c in self.dimensions:
+                    problems.append(
+                        f"column of attribute {a!r} {c!r} is named like a dimension, "
+                        f"which its file would carry twice"
+                    )
         for subject, specs in self.properties.items():
             if subject in specs:
                 msg = (
@@ -595,7 +624,9 @@ class Schema(_Declared):
         dims = self.attributes[attribute].dims
         return tuple(d for d in self.dimensions if d in dims)
 
-    def duck_type(self, spec: Dimension | AttributeSpec | PropertySpec) -> DuckDBPyType:
+    def duck_type(
+        self, spec: Dimension | AttributeSpec | PropertySpec | PointValue
+    ) -> DuckDBPyType:
         """Return the DuckDB type of a declared dimension, attribute or property.
 
         A dimension with `one_of` has the `ENUM` of them, a multi-dimension the struct of
@@ -720,7 +751,40 @@ class Schema(_Declared):
         -----
         - [the long schema](https://energy-models.github.io/datarecord/reference/format/#attributesattrparquet)
         """
-        return (*self.dimensions_of(attribute), *LONG_TAIL)
+        return (*self.dimensions_of(attribute), *self.tail_of(attribute))
+
+    def tail_of(self, attribute: str) -> tuple[str, ...]:
+        """Return the long columns of `attribute` after its dimensions.
+
+        `attribute`, `breakpoint` and `value` for an attribute with a `dtype`;
+        `attribute`, the index and each value for one with `points`.
+
+        Raises
+        ------
+        KeyError
+            If the schema does not declare `attribute`.
+        """
+        points = self.attributes[attribute].points
+        if points is None:
+            return LONG_TAIL
+        return ("attribute", points.index, *points.values)
+
+    def point_index(self, attribute: str) -> str:
+        """Return the column a curve of `attribute` is numbered or keyed by: `breakpoint`, or its points' index."""
+        points = self.attributes[attribute].points
+        return "breakpoint" if points is None else points.index
+
+    def long_type(self, attribute: str, column: str) -> DuckDBPyType | None:
+        """Return the declared DuckDB type of `column` in `attribute`'s long rows."""
+        points = self.attributes[attribute].points
+        if points is not None:
+            if column == points.index:
+                return DUCK_TYPES["int"]
+            if column in points.values:
+                return DUCK_TYPES[points.values[column].dtype]
+        if column == "value":
+            return self.value_type(attribute)
+        return self.column_type(column)
 
     def categorizing(self, dim: str) -> tuple[str, ...]:
         """Return the categorizing properties of `dim`, the ones `default_by` keys on.
@@ -1150,8 +1214,14 @@ class Schema(_Declared):
         - [dtypes](https://energy-models.github.io/datarecord/reference/schema/#dtypes)
         """
         own = self.properties.get(subject or "", {})
-        spec: Dimension | AttributeSpec | PropertySpec
-        if attribute is not None and column == "value":
+        spec: Dimension | AttributeSpec | PropertySpec | PointValue
+        points = None if attribute is None else self.attributes[attribute].points
+        if points is not None and column == points.index:
+            numbered = DUCK_TYPES["int"]
+            return f"{attribute}.{column}", numbered, f"int ({numbered})"
+        if points is not None and column in points.values:
+            name, spec = f"{attribute}.{column}", points.values[column]
+        elif attribute is not None and column == "value":
             name, spec = attribute, self.attributes[attribute]
         elif column in own:
             name, spec = f"{subject}.{column}", own[column]
@@ -1226,7 +1296,7 @@ class Schema(_Declared):
         - [the long schema](https://energy-models.github.io/datarecord/reference/format/#attributesattrparquet)
         """
         spec = self.attributes.get(attribute)
-        return None if spec is None else DUCK_TYPES[spec.dtype]
+        return None if spec is None or spec.dtype is None else DUCK_TYPES[spec.dtype]
 
     # -- versioning (https://energy-models.github.io/datarecord/reference/schema/#compatibility) --------------------------------------------------
 
@@ -1268,6 +1338,11 @@ class Schema(_Declared):
             if now_spec.dtype != was_spec.dtype:
                 problems.append(
                     f"attribute {attr!r} dtype {was_spec.dtype} -> {now_spec.dtype}"
+                )
+            if _point_columns(now_spec) != _point_columns(was_spec):
+                problems.append(
+                    f"attribute {attr!r} points {_point_columns(was_spec)} -> "
+                    f"{_point_columns(now_spec)}"
                 )
             narrowed = was_spec.dims - now_spec.dims
             if narrowed:
