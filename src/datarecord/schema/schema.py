@@ -44,6 +44,7 @@ from datarecord.schema.specs import (
     AttributeSpec,
     Dimension,
     Names,
+    Position,
     PropertySpec,
     _Declared,
     _ValueSpec,
@@ -183,6 +184,9 @@ class Schema(_Declared):
     attributes
         Attribute -> spec, record-wide. One attribute is one spec and
         one `attributes/<attr>.parquet` with one dtype.
+    positions
+        Position -> spec: the counts an attribute's rows at one coordinate
+        may be numbered by (`AttributeSpec.position`).
     partial
         Which dimensions a layer may patch value by value. `None` for a record
         with no layers, since nothing overrides anything. A dimension outside it is
@@ -205,6 +209,9 @@ class Schema(_Declared):
     dimensions: dict[str, Dimension] = Field(default_factory=dict)
     attributes: dict[str, AttributeSpec] = Field(default_factory=dict)
     properties: dict[str, dict[str, PropertySpec]] = Field(default_factory=dict)
+    positions: dict[str, Position] = Field(
+        default_factory=dict, exclude_if=lambda positions: not positions
+    )
     partial: Names | None = None
     meta: dict[str, Any] = Field(default_factory=dict)
 
@@ -278,6 +285,15 @@ class Schema(_Declared):
             unknown = sorted(attr_spec.dims - declared)
             if unknown:
                 msg = f"attribute {attr!r} is addressed by undeclared dimensions {unknown}"
+                raise ValueError(msg)
+            if (
+                attr_spec.position is not None
+                and attr_spec.position not in self.positions
+            ):
+                msg = (
+                    f"attribute {attr!r} is over the undeclared position "
+                    f"{attr_spec.position!r}; declare it under `positions`"
+                )
                 raise ValueError(msg)
             for multi in self.multi_dimensions_of(attr):
                 twice = sorted(set(self.over(multi)) & attr_spec.dims)
@@ -445,6 +461,7 @@ class Schema(_Declared):
                 for c in self.over(m)
             ),
             *(("attribute", a) for a in self.attributes),
+            *(("position", p) for p in self.positions),
             *(
                 (f"property of {s!r}", p)
                 for s, specs in self.properties.items()
@@ -456,6 +473,10 @@ class Schema(_Declared):
             why = _misnamed(name)
             if why is not None:
                 problems.append(f"{kind} {name!r} {why}")
+        for p in sorted(set(self.positions) & set(self.dimensions)):
+            problems.append(
+                f"position {p!r} is named like a dimension, a column of the same name"
+            )
         for subject, specs in self.properties.items():
             if subject in specs:
                 msg = (
@@ -720,7 +741,50 @@ class Schema(_Declared):
         -----
         - [the long schema](https://energy-models.github.io/datarecord/reference/format/#attributesattrparquet)
         """
-        return (*self.dimensions_of(attribute), *LONG_TAIL)
+        return (*self.dimensions_of(attribute), *self.tail_of(attribute))
+
+    def tail_of(self, attribute: str) -> tuple[str, ...]:
+        """Return the long columns of `attribute` after its dimensions.
+
+        `attribute`, `breakpoint` and `value`; for an attribute over a
+        position, the position's column in place of `breakpoint`.
+
+        Raises
+        ------
+        KeyError
+            If the schema does not declare `attribute`.
+        """
+        return ("attribute", self.point_index(attribute), "value")
+
+    def point_index(self, attribute: str) -> str:
+        """Return the column a list of `attribute` is numbered or keyed by: its position, or `breakpoint`."""
+        position = self.attributes[attribute].position
+        return "breakpoint" if position is None else position
+
+    def group_of(self, attribute: str) -> tuple[str, ...]:
+        """Return the attributes written together with `attribute`, itself included, sorted.
+
+        Those over the same position with the same dimensions; `attribute`
+        alone where it is over none.
+        """
+        spec = self.attributes[attribute]
+        if spec.position is None:
+            return (attribute,)
+        return tuple(
+            sorted(
+                a
+                for a, s in self.attributes.items()
+                if s.position == spec.position and s.dims == spec.dims
+            )
+        )
+
+    def long_type(self, attribute: str, column: str) -> DuckDBPyType | None:
+        """Return the declared DuckDB type of `column` in `attribute`'s long rows."""
+        if column == self.attributes[attribute].position:
+            return DUCK_TYPES["int"]
+        if column == "value":
+            return self.value_type(attribute)
+        return self.column_type(column)
 
     def categorizing(self, dim: str) -> tuple[str, ...]:
         """Return the categorizing properties of `dim`, the ones `default_by` keys on.
@@ -1151,6 +1215,9 @@ class Schema(_Declared):
         """
         own = self.properties.get(subject or "", {})
         spec: Dimension | AttributeSpec | PropertySpec
+        if attribute is not None and column == self.attributes[attribute].position:
+            numbered = DUCK_TYPES["int"]
+            return column, numbered, f"int ({numbered})"
         if attribute is not None and column == "value":
             name, spec = attribute, self.attributes[attribute]
         elif column in own:
@@ -1268,6 +1335,11 @@ class Schema(_Declared):
             if now_spec.dtype != was_spec.dtype:
                 problems.append(
                     f"attribute {attr!r} dtype {was_spec.dtype} -> {now_spec.dtype}"
+                )
+            if now_spec.position != was_spec.position:
+                problems.append(
+                    f"attribute {attr!r} position {was_spec.position} -> "
+                    f"{now_spec.position}"
                 )
             narrowed = was_spec.dims - now_spec.dims
             if narrowed:
