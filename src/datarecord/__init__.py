@@ -33,6 +33,8 @@ from datarecord.resolve import Record
 from datarecord.schema import (
     AttributeSpec,
     Dimension,
+    Points,
+    PointValue,
     PropertySpec,
     Schema,
 )
@@ -54,6 +56,8 @@ __all__ = [
     "Flags",
     "LazyRelations",
     "Manifest",
+    "PointValue",
+    "Points",
     "PropertySpec",
     "Record",
     "RecordLike",

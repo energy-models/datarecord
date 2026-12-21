@@ -302,6 +302,9 @@ class ReadPlan:
         The attribute's long columns (`schema.long_columns_for`).
     dims
         Its dimensions, which `_most_specific` ranks rows over.
+    index
+        The column numbering a curve's rows (`schema.point_index`), which
+        tells two rows of one curve from twins.
     over
         Those of them in `partial`, which map rows broadcast over.
     firsts
@@ -325,6 +328,7 @@ class ReadPlan:
 
     columns: tuple[str, ...]
     dims: tuple[str, ...]
+    index: str
     over: tuple[str, ...]
     firsts: tuple[tuple[str, str | None], ...]
     drawn: tuple[tuple[str, str, str], ...]
@@ -358,6 +362,7 @@ class ReadPlan:
         return cls(
             columns=columns,
             dims=dims,
+            index=schema.point_index(attribute),
             over=over,
             firsts=tuple((d, next(iter(schema.over(d)), None)) for d in over),
             drawn=tuple(drawn),
@@ -407,7 +412,9 @@ class ReadPlan:
         kept = [col(c) for c in self.columns]
         alone = both.filter(~col("_contested")).project(*kept)
         ranked = _most_specific(
-            both.filter(col("_contested")).project(*kept, col("_named")), self.dims
+            both.filter(col("_contested")).project(*kept, col("_named")),
+            self.dims,
+            self.index,
         )
         return _living(alone.union(ranked), dead)
 
@@ -453,8 +460,7 @@ def _empty_long(
 def _long_types(schema: Schema, attribute: str) -> dict[str, DuckDBPyType]:
     """`attribute`'s long columns and their declared types, VARCHAR where none is declared."""
     types = {
-        c: schema.value_type(attribute) if c == "value" else schema.column_type(c)
-        for c in schema.long_columns_for(attribute)
+        c: schema.long_type(attribute, c) for c in schema.long_columns_for(attribute)
     }
     return {c: t or sqltypes.VARCHAR for c, t in types.items()}
 
@@ -472,7 +478,9 @@ def _empty_axis(schema: Schema, dim: str, con: DuckDBPyConnection) -> DuckDBPyRe
     )
 
 
-def _most_specific(rel: DuckDBPyRelation, dims: Sequence[str]) -> DuckDBPyRelation:
+def _most_specific(
+    rel: DuckDBPyRelation, dims: Sequence[str], index: str
+) -> DuckDBPyRelation:
     """`most_specific` over one layer's rows of one attribute, refusing twins too.
 
     One layer may hold a row naming a label of a `partial` dimension beside a row
@@ -492,6 +500,7 @@ def _most_specific(rel: DuckDBPyRelation, dims: Sequence[str]) -> DuckDBPyRelati
         dims,
         _refusal(dims, _INCOMPARABLE),
         _refusal(dims, "both name the same dimensions"),
+        index,
     )
 
 

@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
+import duckdb
 from duckdb import ColumnExpression as col
 from duckdb import StarExpression as star
 
@@ -251,6 +252,7 @@ def write_layer(
         written["attributes"].append(attribute)
         file = f"attributes/{attribute}.parquet"
         _refuse_unordered(frame, attribute, schema)
+        _refuse_broken_lists(frame, attribute, schema)
         refuse_unheld(
             frame, schema, schema.dimensions_of(attribute), held, file, staged=False
         )
@@ -318,6 +320,55 @@ def _write_frame(
     return uri
 
 
+def _refuse_broken_lists(
+    rel: DuckDBPyRelation, attribute: str, schema: Schema
+) -> None:
+    """Refuse a list of points whose index is not 0 to n-1 at its coordinate, or whose value is NULL.
+
+    The read takes a coordinate's rows as its list, in index order, so a gap
+    or a repeat would be a point no layer wrote, and a NULL value one no
+    default fills. Two rows at one index are `refuse_twice`'s; this names the
+    rest.
+
+    Raises
+    ------
+    ValueError
+        Naming the attribute and the first coordinate whose list is broken.
+    """
+    points = schema.attributes[attribute].points
+    if points is None:
+        return
+    dims = schema.dimensions_of(attribute)
+    index = col(points.index)
+    nulls = [f"{v} IS NULL" for v in points.values]
+    broken = rel.aggregate(
+        [
+            *map(col, dims),
+            fn.min(index).alias("_first"),
+            fn.max(index).alias("_last"),
+            fn.count(index).alias("_numbered"),
+            fn.count(star()).alias("_rows"),
+            fn.bool_or(duckdb.SQLExpression(" OR ".join(nulls))).alias("_null"),
+        ],
+        ", ".join(f'"{d}"' for d in dims) if dims else "",
+    ).filter(
+        "_first <> 0 OR _last <> _rows - 1 OR _numbered <> _rows OR _null"
+    )
+    rows = broken.limit(1).fetchall()
+    if not rows:
+        return
+    *at, first, last, numbered, total, null = rows[0]
+    coordinate = ", ".join(f"{d}={v}" for d, v in zip(dims, at, strict=True))
+    why = (
+        "a value is NULL, and a point holds every value"
+        if null and numbered == total and first == 0 and last == total - 1
+        else f"its {points.index} runs {first}..{last} over {total} rows, "
+        f"{total - numbered} of them NULL; a list numbers its points 0 to n-1"
+    )
+    msg = f"attributes/{attribute}.parquet at {coordinate or 'every coordinate'}: {why}"
+    raise ValueError(msg)
+
+
 def _refuse_unordered(rel: DuckDBPyRelation, attribute: str, schema: Schema) -> None:
     """Refuse two rows of `attribute` covering one coordinate where neither is more specific.
 
@@ -346,7 +397,7 @@ def _refuse_unordered(rel: DuckDBPyRelation, attribute: str, schema: Schema) -> 
     dims = schema.dimensions_of(attribute)
     refuse_twice(
         rel,
-        [*dims, "breakpoint"],
+        [*dims, schema.point_index(attribute)],
         f"attributes/{attribute}.parquet",
         "they name the same dimensions, so neither is the more specific there. Keep "
         "one of them (https://energy-models.github.io/datarecord/reference/data-model/#the-broadcast-rule)",

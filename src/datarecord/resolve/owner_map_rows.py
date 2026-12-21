@@ -15,6 +15,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from uuid import UUID
 
+from duckdb import CoalesceOperator as coalesce
 from duckdb import ColumnExpression as col
 from duckdb import ConstantExpression as lit
 from duckdb import DuckDBPyRelation, Expression, sqltypes
@@ -105,6 +106,10 @@ def _tagged(
         for d in schema.partial_dimensions
         if d not in rel.columns
     }
+    indexes = sorted(
+        {schema.point_index(a) for a in schema.attributes} & set(rel.columns)
+        - {"breakpoint"}
+    )
     rel = cast_declared(
         schema, with_columns(schema, rel, "breakpoint", *schema.dimensions)
     )
@@ -112,7 +117,9 @@ def _tagged(
         *(drawn[d].alias(d) if d in drawn else col(d) for d in schema.dimensions),
         col("attribute"),
         _layer(layer),
-        col("breakpoint"),
+        coalesce(
+            col("breakpoint"), *(col(i).cast(sqltypes.DOUBLE) for i in indexes)
+        ).alias("breakpoint"),
         *kept,
     )
 

@@ -153,6 +153,43 @@ class _ValueSpec(_Declared):
     description: str | None = None
 
 
+class PointValue(_Declared):
+    """One named value of every point of an attribute with points.
+
+    Attributes
+    ----------
+    dtype
+        The value column's type, a mathspec `ParameterDtype`.
+    unit
+        What the value measures; `None` is undeclared.
+    description
+        What the value is, in prose. Never interpreted.
+    """
+
+    dtype: ParameterDtype
+    unit: str | None = None
+    description: str | None = None
+
+
+class Points(_Declared):
+    """The list of points an attribute holds at each coordinate.
+
+    Each point is one long row: `index` numbers it from 0 within its
+    coordinate, and each of `values` is a column. A layer writes a
+    coordinate's list whole.
+
+    Attributes
+    ----------
+    index
+        The column numbering the points, 0 to n-1 at each coordinate.
+    values
+        Value name -> its declaration, one column each, in order.
+    """
+
+    index: str
+    values: dict[str, PointValue] = Field(min_length=1)
+
+
 class AttributeSpec(_ValueSpec):
     """What shape one attribute's data may take.
 
@@ -174,6 +211,10 @@ class AttributeSpec(_ValueSpec):
         the record layer.
     breakpoints
         Whether it may carry a piecewise-linear curve.
+    points
+        The list of points the attribute holds at each coordinate, in place
+        of one value; declared instead of `dtype`, and without `default`,
+        `default_by` or `breakpoints`.
     unit
         What the values measure - `"MW"`, `"EUR/MWh"`. Stored and never
         interpreted; `None` is undeclared, `""` genuinely dimensionless.
@@ -191,9 +232,38 @@ class AttributeSpec(_ValueSpec):
     - [dtypes](https://energy-models.github.io/datarecord/reference/schema/#dtypes)
     """
 
-    dtype: ParameterDtype
+    dtype: ParameterDtype | None = Field(
+        default=None, exclude_if=lambda dtype: dtype is None
+    )
     dims: Names = frozenset()
     breakpoints: bool = False
+    points: Points | None = Field(default=None, exclude_if=lambda p: p is None)
+
+    @model_validator(mode="after")
+    def _dtype_or_points(self) -> AttributeSpec:
+        if (self.dtype is None) == (self.points is None):
+            msg = (
+                "an attribute declares exactly one of `dtype` and `points`, "
+                f"not {'both' if self.points else 'neither'}"
+            )
+            raise ValueError(msg)
+        if self.points is not None:
+            taken = sorted(
+                k
+                for k, on in (
+                    ("default", self.default is not None),
+                    ("default_by", bool(self.default_by)),
+                    ("breakpoints", self.breakpoints),
+                )
+                if on
+            )
+            if taken:
+                msg = (
+                    f"an attribute with `points` takes no {taken}: a coordinate "
+                    "holds a list of points or nothing"
+                )
+                raise ValueError(msg)
+        return self
 
 
 class PropertySpec(_ValueSpec):
