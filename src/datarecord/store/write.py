@@ -323,9 +323,7 @@ def _write_frame(
     return uri
 
 
-def _refuse_broken_lists(
-    rel: DuckDBPyRelation, attribute: str, schema: Schema
-) -> None:
+def _refuse_broken_lists(rel: DuckDBPyRelation, attribute: str, schema: Schema) -> None:
     """Refuse a list whose position does not run 0 to n-1 at its coordinate, or whose value is NULL.
 
     The read takes a coordinate's rows as its list, in position order, so a
@@ -404,7 +402,9 @@ def _refuse_split_groups(frames: dict[str, DuckDBPyRelation], schema: Schema) ->
                 lacking = held.except_(frames[b].project(*map(col, keys)))
                 row = lacking.limit(1).fetchall()
                 if row:
-                    at = ", ".join(f"{k}={v}" for k, v in zip(keys, row[0], strict=True))
+                    at = ", ".join(
+                        f"{k}={v}" for k, v in zip(keys, row[0], strict=True)
+                    )
                     msg = (
                         f"{a!r} holds a row at {at} that {b!r} lacks; the "
                         f"attributes of group {list(group)} hold the same rows"

@@ -23,7 +23,10 @@ def _schema(**changed: AttributeSpec) -> Schema:
         positions={"cost_point": Position(description="A corner of a cost curve.")},
         attributes={
             "cost_p": AttributeSpec(
-                dtype="float", dims={"entity", "scenario"}, position="cost_point", unit="MW"
+                dtype="float",
+                dims={"entity", "scenario"},
+                position="cost_point",
+                unit="MW",
             ),
             "cost_eur": AttributeSpec(
                 dtype="float",
@@ -74,7 +77,9 @@ def _curve(entity, points, **dims) -> dict[str, pd.DataFrame]:
     rows = [{"entity": entity, "cost_point": i, **dims} for i in range(len(points))]
     return {
         "cost_p": pd.DataFrame([{**r, "value": p} for r, (p, _) in zip(rows, points)]),
-        "cost_eur": pd.DataFrame([{**r, "value": e} for r, (_, e) in zip(rows, points)]),
+        "cost_eur": pd.DataFrame(
+            [{**r, "value": e} for r, (_, e) in zip(rows, points)]
+        ),
     }
 
 
@@ -114,12 +119,16 @@ def _lists(record, labels: bool = False) -> dict[tuple, list[tuple]]:
     )
     out: dict[tuple, list[tuple]] = {}
     for row in joined.sort_values(keys).itertuples():
-        out.setdefault((row.entity, row.scenario), []).append((row.value_p, row.value_eur))
+        out.setdefault((row.entity, row.scenario), []).append(
+            (row.value_p, row.value_eur)
+        )
     return out
 
 
 def test_a_list_reads_back_in_position_order(store):
-    revision = _root(store, _curve("gas", [(0, 0), (50, 35), (80, 60)], scenario="base"))
+    revision = _root(
+        store, _curve("gas", [(0, 0), (50, 35), (80, 60)], scenario="base")
+    )
     assert revision.record.attributes["cost_p"].columns == [
         "entity",
         "scenario",
@@ -145,6 +154,7 @@ def test_a_child_group_replaces_the_parents_lists_whole(store):
         ("coal", "base"): [(0.0, 0.0), (100.0, 30.0)],
         ("gas", "base"): [(0.0, 0.0), (90.0, 70.0)],
     }, "gas takes the child's two numbers in both attributes; coal is untouched"
+    assert child.record.flags()["cost_p"].breakpoints, "the flag sees a list"
 
 
 def test_a_broadcast_group_reaches_every_label_and_a_named_one_wins_whole(store):
@@ -203,8 +213,12 @@ CURVE = _curve("gas", [(0, 0), (50, 35), (80, 60)], scenario="base")
         pytest.param(_without(CURVE, "cost_eur"), "without", id="a-member-alone"),
         pytest.param(_shortened(CURVE, "cost_eur"), "lacks", id="a-member-shorter"),
         pytest.param(_renumbered(CURVE, "cost_p", [0, 2, 3]), "runs 0..3", id="gap"),
-        pytest.param(_renumbered(CURVE, "cost_p", [1, 2, 3]), "runs 1..3", id="starts-late"),
-        pytest.param(_renumbered(CURVE, "cost_p", [0, 0, 1]), "same dimensions", id="repeat"),
+        pytest.param(
+            _renumbered(CURVE, "cost_p", [1, 2, 3]), "runs 1..3", id="starts-late"
+        ),
+        pytest.param(
+            _renumbered(CURVE, "cost_p", [0, 0, 1]), "same dimensions", id="repeat"
+        ),
         pytest.param(_nulled(CURVE, "cost_eur"), "a value is NULL", id="null-value"),
     ],
 )
@@ -217,7 +231,10 @@ def test_a_child_writing_one_member_of_a_group_is_refused(store):
     """x without y in a deeper layer would pair it with the parent's y."""
     root = _root(store, CURVE)
     with pytest.raises(ValueError, match="without"):
-        _child(root, _without(_curve("gas", [(0, 0), (90, 70)], scenario="base"), "cost_eur"))
+        _child(
+            root,
+            _without(_curve("gas", [(0, 0), (90, 70)], scenario="base"), "cost_eur"),
+        )
 
 
 def test_attributes_over_one_position_with_other_dims_are_no_group(store):
@@ -226,10 +243,14 @@ def test_attributes_over_one_position_with_other_dims_are_no_group(store):
         cost_p=AttributeSpec(dtype="float", dims={"entity"}, position="cost_point")
     )
     frames = {
-        "cost_p": pd.DataFrame({"entity": ["gas"] * 3, "cost_point": [0, 1, 2], "value": [0.0, 50.0, 80.0]}),
+        "cost_p": pd.DataFrame(
+            {"entity": ["gas"] * 3, "cost_point": [0, 1, 2], "value": [0.0, 50.0, 80.0]}
+        ),
         "cost_eur": _curve("gas", [(0, 0), (90, 70)], scenario="base")["cost_eur"],
     }
-    assert schema.group_of("cost_p") == ("cost_p",), "different dimensions make no group"
+    assert schema.group_of("cost_p") == ("cost_p",), (
+        "different dimensions make no group"
+    )
     revision = _root(store, frames, schema)
     assert len(revision.record.attributes["cost_p"].df()) == 3, (
         "x keeps three numbers while y at (gas, base) has two: the write accepts it"
@@ -250,7 +271,11 @@ def test_attributes_over_one_position_with_other_dims_are_no_group(store):
         pytest.param(
             lambda: Schema(
                 dimensions={"entity": Dimension()},
-                attributes={"x": AttributeSpec(dtype="float", dims={"entity"}, position="nowhere")},
+                attributes={
+                    "x": AttributeSpec(
+                        dtype="float", dims={"entity"}, position="nowhere"
+                    )
+                },
             ),
             "undeclared position",
             id="undeclared",
@@ -286,5 +311,7 @@ def test_moving_an_attribute_to_another_position_is_incompatible():
 
 def test_the_manifest_keeps_the_positions(store):
     revision = _root(store, CURVE)
-    assert revision.manifest.schema.positions == _schema().positions, "positions survive"
+    assert revision.manifest.schema.positions == _schema().positions, (
+        "positions survive"
+    )
     assert revision.manifest.schema.attributes["cost_p"].position == "cost_point"

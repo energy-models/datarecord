@@ -286,7 +286,10 @@ class Schema(_Declared):
             if unknown:
                 msg = f"attribute {attr!r} is addressed by undeclared dimensions {unknown}"
                 raise ValueError(msg)
-            if attr_spec.position is not None and attr_spec.position not in self.positions:
+            if (
+                attr_spec.position is not None
+                and attr_spec.position not in self.positions
+            ):
                 msg = (
                     f"attribute {attr!r} is over the undeclared position "
                     f"{attr_spec.position!r}; declare it under `positions`"
