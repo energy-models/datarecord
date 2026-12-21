@@ -58,6 +58,8 @@ from datarecord.schema.schema import Schema as RecordSchema
 from datarecord.schema.schema import cast_declared, packed, unpacked
 from datarecord.schema.specs import (
     AttributeSpec,
+    Points,
+    PointValue,
     Dimension,
     PropertySpec,
 )
@@ -913,6 +915,54 @@ def _dim_of(ctype: str) -> str:
     return _AXIS_TYPES.get(ctype, ENTITY)
 
 
+_CURVE_X = {
+    "marginal_cost": "p_pu",
+    "capital_cost": "nom",
+    "efficiency": "p_pu",
+    "rate": "p_pu",
+}
+"""Each PyPSA curve's y -> its x as a record names it, one name for every type.
+
+PyPSA names the x by type: a storage unit's `marginal_cost` runs over
+`p_dispatch_pu`, and `capital_cost` over `p_nom`, `e_nom` or `s_nom`. An
+attribute is declared once for the record, so its values carry one name.
+"""
+
+_POINT = "point"
+"""The index of a curve's points; `breakpoint` is a column datarecord writes itself."""
+
+
+def _curve(y: str) -> str:
+    """The attribute holding PyPSA's piecewise `y`, beside the scalar `y`."""
+    return f"{y}_curve"
+
+
+def _curve_x(c: pypsa.Components, y: str) -> str:
+    """PyPSA's name for the x of `c`'s curve of `y`."""
+    table = c._piecewise_attrs
+    return str(table.loc[table["y"] == y, "x"].iloc[0])
+
+
+def _curve_spec(c: pypsa.Components, y: str) -> AttributeSpec:
+    """The spec of `_curve(y)`: a list of points over `entity`, each its x and its `y`."""
+    return AttributeSpec(
+        dims=frozenset({ENTITY}),
+        points=Points(
+            index=_POINT,
+            values={
+                _CURVE_X[y]: PointValue(
+                    dtype="float",
+                    description=f"The x of PyPSA's piecewise `{y}`, by type.",
+                ),
+                y: PointValue(
+                    dtype="float", unit=_text(c.defaults["unit"].get(y))
+                ),
+            },
+        ),
+        description=f"PyPSA's piecewise `{y}`, one list of points per entity.",
+    )
+
+
 def _static_dims(name: str, over: str) -> frozenset[str]:
     """The dimensions of attribute `name` over `over`, less `snapshot`.
 
@@ -1339,6 +1389,30 @@ def _weightings(record: RecordLike, dim: str, table: pd.DataFrame) -> pd.DataFra
         values = rows.set_index(keys)["value"].reindex(table.index)
         restored[weighting.column] = values.fillna(table[weighting.column])
     return restored
+
+
+def _add_curve(
+    n: pypsa.Network, ctype: str, attribute: str, rows: DuckDBPyRelation
+) -> None:
+    """Set PyPSA's piecewise table of `attribute`'s y from its rows naming `ctype`'s members.
+
+    A row leaving `entity` NULL is no curve PyPSA holds, so it is left out;
+    curves shorter than the longest take NaN after their last point, as
+    PyPSA pads them.
+    """
+    c = n.c[ctype]
+    y = attribute.removesuffix("_curve")
+    x = _curve_x(c, y)
+    df = rows.filter(col(ENTITY).isnotnull()).df()
+    df = df[df[ENTITY].isin(c.static.index)]
+    if df.empty:
+        return
+    wide = df.pivot(index=_POINT, columns=ENTITY, values=[_CURVE_X[y], y])
+    wide = wide.rename(columns={_CURVE_X[y]: x}, level=0)
+    wide.columns = wide.columns.set_names(["attribute", "name"])
+    wide = wide.swaplevel(axis=1).sort_index(axis=1)
+    wide.index = pd.Index(wide.index.astype(int), name="breakpoint")
+    c.piecewise[y] = wide.reindex(columns=[x, y], level="attribute")
 
 
 def _add_component_type(
@@ -2127,7 +2201,10 @@ class PyPSATool(Tool):
             unsupported_values |= {
                 (ctype, attr)
                 for attr in taken
-                if resolved[attr].breakpoints
+                if (
+                    resolved[attr].breakpoints
+                    and declared.attributes[attr].points is None
+                )
                 or resolved[attr].varies.intersection(unheld.get(attr, ()))
             }
             read[ctype] = _TypeMembers.of(record, ctype, connection_frame)
@@ -2246,9 +2323,13 @@ class PyPSATool(Tool):
             connections = members.connections
             static = _collapse_connections(static, connections, ctype, con)
             attributes = {}
+            curves = []
             carried = _taken(schema, ctype, over_entity)
             for attr in carried:
                 if attr not in flagged:
+                    continue
+                if schema.attributes[attr].points is not None:
+                    curves.append(attr)
                     continue
                 flags = flagged[attr]
                 long = unpacked(
@@ -2267,6 +2348,8 @@ class PyPSATool(Tool):
                     attributes[_INTERNAL_COLUMNS.get(attr, attr)] = (long, flags)
 
             _add_component_type(n, ctype, static, attributes, shape, con)
+            for attr in curves:
+                _add_curve(n, ctype, attr, record.attributes[attr])
 
         _add_shapes(n, record)
         _broadcast_standard_types(n)
@@ -2599,6 +2682,9 @@ def _registry() -> _Registry:
                 if attr in per_port
                 else _attribute_spec(defaults.loc[attr], over=ENTITY),
             )
+        for y in c._piecewise_attrs["y"].unique():
+            attributes.setdefault(_curve(y), _curve_spec(c, y))
+            carried.add(_curve(y))
         if carried:
             carries[c.name] = frozenset(carried)
     attributes = _with_default_by(attributes, by_type)
@@ -3313,6 +3399,8 @@ class _NetworkSource:
         def frame(attr: str) -> DuckDBPyRelation:
             if attr in results:
                 return results[attr]
+            if self.schema.attributes[attr].points is not None:
+                return self._curve_frame(attr, names[attr])
             return self._long_frame(attr, names[attr])
 
         return LazyRelations((*names, *results), frame)
@@ -3326,6 +3414,9 @@ class _NetworkSource:
                 continue
             for attr in self._record_attributes(c):
                 names.setdefault(attr, []).append(c.name)
+            for y in c._piecewise_attrs["y"].unique():
+                if c.has_piecewise(y):
+                    names.setdefault(_curve(y), []).append(c.name)
         for attribute, weighting in _WEIGHTINGS.items():
             if len(self._weighting_table(weighting.dim)):
                 names[attribute] = []
@@ -3514,6 +3605,34 @@ class _NetworkSource:
                 ),
             )
         )
+
+    def _curve_frame(self, attribute: str, ctypes: list[str]) -> DuckDBPyRelation:
+        """PyPSA's piecewise tables of `attribute`'s y across `ctypes`, one list of points per entity.
+
+        The NaN rows PyPSA pads a shorter curve with are dropped, so each
+        list ends at its last point.
+        """
+        y = attribute.removesuffix("_curve")
+        frames = []
+        for ctype in ctypes:
+            c = self.n.c[ctype]
+            x = _curve_x(c, y)
+            long = c.piecewise[y].stack(level="name", future_stack=True)
+            long = long.dropna(subset=[x]).reset_index()
+            frames.append(
+                pd.DataFrame(
+                    {
+                        ENTITY: long["name"].astype(str),
+                        _POINT: long["breakpoint"].astype("int64"),
+                        _CURVE_X[y]: long[x].astype(float),
+                        y: long[y].astype(float),
+                    }
+                )
+            )
+        df = pd.concat(frames, ignore_index=True)
+        df["attribute"] = attribute
+        columns = self.schema.long_columns_for(attribute)
+        return self.con.from_df(df).select(*map(col, columns))
 
     def _long_frame(self, attribute: str, ctypes: list[str]) -> DuckDBPyRelation:
         """One input's long rows across `ctypes`, typed as declared where none has rows.
